@@ -1,0 +1,1388 @@
+# Cylinder 10-34. The first long is the start address, the intro jumps there.
+#
+# Two smaller sources are assembled first and included as binaries,
+# because they run at another address:
+#   src/cube.s ($40000), src/tsl.s ($58000)
+# and four are loaded while the demo is running, see LoadList:
+#   src/vectors.s ($38000), src/picture.s ($58000), the spaceship ($40400)
+#   and src/theend.s ($20000)
+output src/main.s
+title GLOBAL TRASH part 2: the main program
+include src/hardware.i
+
+equ Vec_Reset 8
+equ ExcRTE 14 | an rte for all the vectors we don't use
+equ FirstVec 18
+equ LastVec 84
+equ MainStack 280
+equ ModAddr 284 | the module lives down here
+equ MFMBuf 78000
+equ TextScr 7bc00 | 320x141x3, page of text
+equ TextScrEnd 7ff80
+equ EndMem 80000
+equ BobScr1 70d38
+equ BobScr2 7649c
+equ LogScrBuf 7b4b0
+equ LogScrBuf2 7cdae
+equ DotScr 7a400
+equ ShipScr 7d300
+equ PlaScr 78d00 | 4 planes of 46*160
+equ PlaPl1 78d2e
+equ PlaPl2 7a9ee
+equ PlaPl3 7c6ae
+equ PlaPl4 7e36e
+const VectorPart $38000 | src/vectors.s
+const PicturePart $58000 | src/picture.s
+const TslPart $58000 | src/tsl.s
+const CubePart $40000 | src/cube.s
+const CubePartEnd $41b5c
+const EndPlane3 Script+158*44 | THE END: planes 3-5, on top of old code
+const EndPlane4 EndPlane3+96*44
+const EndPlane5 EndPlane4+96*44
+const LastPart $3c000 | src/theend.s
+const ShipMasks $40400 | the spaceship animation
+const ShipData $41d50
+const DotPoints MusicMod | the module is moved at start, so
+const PlasmaCop MusicMod | ..this is free memory now
+const RotPoints MusicMod
+const BobPoints MusicMod
+const BobPoints2 MusicMod+$180
+const PlasmaBars MusicMod+$72
+const RotTab MusicMod | 512*64 words
+const RotTabMid RotTab+$8040
+const DivTab MusicMod+$10000
+const DotTab MusicMod+$be8 | 256*128 words
+const DotTabMid DotTab+$8080
+const DotCols DotTab+$10000
+expr 30f2e EndPlane3
+expr 31fae EndPlane4
+expr 3302e EndPlane5
+expr 2ae00 Font-2
+expr 33cb6 TextFont-2
+expr 34d96 WipeGfx-2
+expr 38000 VectorPart
+expr 58000 PicturePart
+expr 40000 CubePart
+expr 41b5c CubePartEnd
+expr 3c000 LastPart
+expr 40400 ShipMasks
+expr 41d50 ShipData
+const ac_len 4
+const ac_per 6
+const ac_vol 8
+fields 24e38 25224 a6
+fields 25224 2529a a6
+fields 2f75c 2f84c a6
+fields 2f75c 2f84c a5 a8=AUD0VOL b8=AUD1VOL c8=AUD2VOL d8=AUD3VOL 9c=INTREQ 9a=INTENA
+fields 24e38 25224 a4 4=ac_len 6=ac_per 8=ac_vol
+entry 2e1f0 2e430
+
+24e2e MainStart p | the intro jumps here
+24e32 - w
+
+file 24e34 src/main/player.s | the music player
+# Player for modules packed with noisepacker. Only new notes are started here,
+# the loops are set by a timer interrupt so we never wait for the dma.
+#
+# Offsets from np_vars (a6):
+#   0 tick counter  1 speed  2 pattern break flag  4 dma bits
+#   6 position in song  8 position in pattern (3 bytes per note)
+#   $a  8 effects for every tick   $2a  5 effects for a new line
+24e34 np_module p | module that is playing
+24e38 np_music code
+24e38 ; d6 is always 0
+24e44 ; next line?
+24e46 ; no, only effects
+24e4a ; position list, pattern list, note data
+24e60 ; 4 channels of 6 bytes
+24e64 ; dma bit, start with channel 4
+24e66 ; collect dma bits
+24e68 np_channel code
+24e6a ; every channel has its own pattern: saves a lot of memory
+24e70 ; note*2 + high bit of instrument
+24e72 ; instrument + command
+24e74 ; command parameter
+24e84 ; instrument?
+24e9c ; note?
+24ea0 ; get the period
+24ea4 ; tone portamento
+24eaa ; tone portamento + volslide
+24eb0 ; remember it for the arpeggio
+24eb6 ; reset vibrato
+24eba ; start this channel
+24ec4 ; new instrument?
+24ec8 ; no, take the old one
+24ed0 ; sample start
+24ed2 ; length
+24ed6 ; don't touch the volume
+24ed8 ; loop start and length for the timer interrupt
+# Trick: the bra is entry 0 in the period table
+24ee0 np_periodjmp code
+24ee2 np_periods w 12
+24f2a np_newinst code
+24f34 ; volume
+24f42 np_nonote code
+24f44 np_newfx code
+24f46 ; effects $b-$f only work on a new line
+24f52 np_setper code
+24f5c ; volume*master/64
+24f68 np_nextchan code
+24f68 ; from channel 4 down to 1
+24f74 ; stop the samples
+24f7a ; and this will start them again
+24f86 ; ..in the timer interrupt
+24f8e ; go! one shot, ca. 1/3 ms
+24f9a ; pattern break?
+24fa2 ; next note
+24fa6 ; 64*3 bytes
+24fae ; next position
+24fba ; end of song?
+24fc0 ; start again
+24fc6 ; always true: there is only one module left. In
+24fd2 ; the old days there must have been a jingle first
+24ff2 np_rts code
+24ff4 np_fxvolume code
+24ffc np_fxbreak code
+25004 np_fxjump code
+25010 np_fxspeed code
+25018 np_fxfilter code
+2502a np_setport code
+2503c ; slide up
+25046 np_clrport code
+2504e np_effects code
+25054 np_nextfx code
+25056 ; command*4
+2505c ; only the first 8
+2506c np_fxnext code
+25078 np_fxup code
+25082 ; b-3 is the highest
+25098 np_fxdown code
+250a2 ; c-1 is the lowest
+250b8 np_fxarpeggio code
+250c2 ; tick modulo 3 from a list
+250e4 ; ups, too high
+25104 np_arplist b 8
+25124 np_sin b 8
+25144 np_fxvibrato code
+2514e np_fxvibvol code
+2518c ; vibrato + volslide?
+25194 np_fxvolslide code
+251c4 np_fxtoneport code
+251ce np_fxportvol code
+# Cia-b timer: first shot starts the samples..
+25224 np_timer1 code
+25224 ; clear the interrupt
+2522a ; once more
+2523a ; dma on
+# ..second shot sets the loops
+2524c np_timer2 code
+25290 ; put the old vector back
+2529a np_ptrs l | position list, pattern list, notes
+252a6 np_oldvec l
+252aa np_vars b 4
+252ae np_dma w
+252b0 - w
+252b4 np_fxtab l
+252d4 np_newfxtab l
+252e8 np_chans w 9 | 4*18 bytes
+25330 np_loops w 3 | start.l, length.w for each channel
+
+# Level 3 interrupt for the start, music only.
+25348 IrqMusic code
+25356 ; clean registers
+25370 - w
+
+file 25372 src/main/gfx1.s | pictures for the panel, fonts and sine
+25372 TheEndGfx bin data/gfx/theend_96x96x3_ni.raw
+260f2 TheEndPal w 8 | the real one is in BandCols
+26102 BandGfx bin data/gfx/end_band_352x128x1.raw | one line for each angle
+27702 PanelGfx bin data/gfx/panel_352x64x5_ni.raw
+2ae02 Font bin data/gfx/scrollfont_768x15x1.raw | 48 letters, 16x15
+2b3a2 Cosine bin data/tables/cosine_4096w.bin | 4096 words, $4000 = 1.0
+2d3a2 ScrollText cmd
+2d95a ScrollEnd str 1
+2d95b ScrollSpaces str 2
+2d95d - zero
+2d98a ScrollScr1 zero | 44 bytes*16 lines, 2 of them
+2dc4c ScrollScr2 zero
+
+file 2df0e src/main/gfx2.s | sprites and small tables
+# 8 sprites, 8 pixels apart: a pattern that moves over the text line and
+# writes the letters behind it. 16 lines each.
+2df0e Spr0 w 2
+2df12 Spr0Dat zero
+2df56 Spr1 w 2
+2df5a Spr1Dat zero
+2df9e Spr2 w 2
+2dfa2 - zero
+2dfe6 Spr3 w 2
+2dfea - zero
+2e02e Spr4 w 2
+2e032 - zero
+2e076 Spr5 w 2
+2e07a - zero
+2e0be Spr6 w 2
+2e0c2 - zero
+2e106 Spr7 w 2
+2e10a - zero
+# Every part has its own copper list 2 for the lower screen. This one is
+# used when there is nothing to show.
+2e14e EmptyCop cop
+2e162 BlackCop cop
+2e16e VBFlag b | set by every vertical blank
+# ascii -> letter number in the fonts, 0 = space
+2e16f CharTab b 16
+
+file 2e1f0 src/main/start.s | start, interrupt and trackloader
+2e1f0 Start code
+2e1f0 ; clear all registers
+2e1fe ; custom chips
+2e204 ; an rte at $14..
+2e20e ; ..and all vectors from $18 use it
+2e220 ; filter off
+2e228 ; interrupts and dma off
+2e236 ; move the module down to $284, now we have 150k
+2e246 ; of free memory in one piece at the end
+2e24c ; start the music
+2e258 ; relative branches work here
+2e27c ; wait for line $38..
+2e284 ; ..in the lower half = line 312
+2e290 ; vertical blank on
+2e296 ; the copper may touch the blitter registers
+2e29c ; GLOBAL TRASH BY SILENTS
+2e2a8 ; the rubber cube
+2e2ac ; now the real interrupt
+2e2b4 ; and the panel
+# This is the whole main loop: one step in the script for every frame.
+2e2bc MainLoop code
+2e2d0 IrqMain code
+2e2ea ; scroll text
+2e2ee ; the part sets its own routine here
+smc 2e2f0 IrqJump | routine of the current part
+2e2fc ; at last the music
+2e306 IrqRTE code
+# The same without scroller, for the big picture
+2e308 IrqPicture code
+# a6 is 0 here, too: the players don't care
+2e336 CleanRegs zero | a clean set of d0-d7/a0-a6
+2e372 DoNothing code
+2e374 np_master w | music volume, 0-64
+
+# The same loader as in the intro, but the motor is switched on and off for
+# every file and the list has the cylinder BEFORE the file, because we always
+# step first.
+2e376 LoadNext code
+2e376 ; all but a6
+2e3d4 MotorOn code
+2e3e4 ; spin up, ca. 90 ms
+2e3ee MotorOff code
+2e400 SeekCyl code
+2e430 SeekZero code | never called here either
+2e450 Step code
+2e46c ReadTrack code
+2e4a6 ; the interrupts are running while we wait here
+2e4c0 ; look for sync
+2e4d8 ; decode the header
+2e4e0 ; sector*512
+2e504 ; next track
+noref 2e504
+2e50c DelayLoop code
+2e512 LoadList b 2 | cyl 35-37: vectors
+2e514 - l
+2e518 - b 2 | cyl 38-43: picture
+2e51a - l
+2e51e - b 2 | cyl 44-50: spaceship
+2e520 - l
+2e524 - b 2 | cyl 51-71: the end
+2e526 - l
+2e52a - b | end of list
+2e52b CurCyl b | the intro left the head here (34)
+2e52c LoadPtr p
+2e530 MFMPtr l
+
+file 2e534 src/main/scroller.s | scroll text and the panel
+# Smooth scroll with bplcon1, both playfields get the same value. 2 pixels
+# every frame. When a letter is in we swap 2 buffers: the text on the other
+# one is moved 1 word by the processor, a few lines each frame.
+2e534 Scroller code
+2e534 ; 2 pixels
+2e540 ; start again at 15
+2e548 ; swap buffers
+2e56e ; plane 2 is one line higher = shadow
+2e588 ; next letter
+2e592 ; no more text: only spaces from here
+2e5b0 ; 16 pixel wide = 1 word
+2e5c0 ; 15 lines, no loop
+2e61a ScrollCopy1 code
+2e624 ; the first 4 longs
+2e636 ScrollCopy2 code
+2e63e ; 23 longs each frame, the rest is done in 7 frames
+2e676 ScrollSpace code
+2e6bc PanelCnt w
+
+# Fade the panel and the scroll text to black.
+2e6be PanelOut code
+2e6cc ; 31 colours
+2e6de ; bars above and below the panel
+2e700 ; scroll text
+2e716 ; 14 lines with 2 colours
+
+# Copper list 1: panel, bars, jump to list 2 (the part), and when we come back
+# scroll text. The trick is that the lists point at each other: before the
+# jump cop1lc is changed to PanelCop2, so copjmp1 at the end of the part's list
+# comes back there. The last thing we do is to set it back for next frame.
+2e742 PanelCop cop
+2e7d8 PanelCols cop
+2e852 BarPos cop
+2e85c BarCols cop
+2e85e - cop
+2e8a2 PanelCop2 cop
+2e8ac BarCols2 cop
+2e8ae - cop
+2e8fe - cop
+2e900 ScrollPos cop
+2e902 - cop
+2e908 ScrPl1Hi cop
+2e90a - cop
+2e90c ScrPl1Lo cop
+2e90e - cop
+2e910 ScrPl2Hi cop
+2e912 - cop
+2e914 ScrPl2Lo cop
+2e916 - cop
+2e918 ScrTopCol cop
+2e91a - cop
+2e91c ScrTopCol2 cop
+2e91e - cop
+2e934 ScrCols cop
+
+file 2ea1a src/main/fades.s | colour fades
+# Move colour d0 one step towards colour d1, r g and b one by one.
+2ea1a FadeColour code
+2ea22 ; red
+2ea34 ; green
+2ea4e ; blue
+2ea6e PanelFadeNow code
+# Script command 2: fade the panel picture in.
+2ea7a PanelFade code
+2ea7a ; every 2nd frame
+2ea8c DoPanelFade code
+2eaac PanelFadeRts code
+2eaae PanelPalPtr p
+2eab2 PanelPal w 8
+2eaf0 PanelPal2 w 8 | not used: only the last 15 colours
+# Script command 3 and 4: fade the bars to the next colour set.
+2eb2e BarFade code
+2eb46 ; set number * 16
+2eb60 ; 8 lines, above and below
+2eb76 BarSet w
+2eb78 BarPal w 8 | 4 sets
+2ebb8 ScrollSrc p
+2ebbc ScrollDst p
+2ebc0 ScrollBufs p
+2ebc4 ScrollBuf2 p
+2ebc8 ScrollPtr p
+2ebcc WaitCnt b | word!
+2ebcd WaitLow b
+2ebce FadeCnt w
+
+file 2ebd0 src/main/endpart.s | THE END and loading of the last part
+# Script command $a. A waving road of squares, with THE END in front. We make
+# the copper list now, every line has its own colours and its own address for
+# bitplane 1. BandGfx has one line for every angle, so the whole thing is only
+# done with the copper: "chunky" lines.
+2ebd0 EndPart code
+2ebd6 ; tsl part is finished, use its memory
+2ebea ; 158 lines
+2ebee ; right side of line $75
+2ebfa ; line $94-$f3: THE END has 3 planes more
+2ec02 ; 4 times, just to wait for the border
+2ec1a ; colour 3
+2ec20 ; colour 2
+2ec26 ; low word of bitplane 1
+2ec60 ; next line
+2ec72 ; from here on we destroy the code we don't need anymore!
+2ec78 ; plane 2: all bits set
+2ec86 ; planes 3-5: clear
+2ecb6 ; and THE END in the middle of them
+2eccc ; start
+2ecde ; load it while the road is moving (21 cylinders)
+2ece2 ; and then out
+2ecec ; ready?
+2ed08 ; se dig ikke tilbage
+noref 2ecb6
+word 2ecb8 EndPlane3+16
+2ed0e EndIrq code
+smc 2ed28 EndIrqJump
+# Loading is done: fade the music and stop the road
+2ed2e EndOutIrq code
+2ed38 ; fade THE END
+2ed40 ; keep the road black
+2ed50 ; panel is next
+2ed64 EndMusCnt w
+2ed66 EndPanCnt w
+2ed68 EndReady w
+2ed6a EndPanelIrq code
+2ed80 ; no underflow please
+2ed8a EndMusicOut code
+2ed9a ; 2 steps each frame
+2eda6 ; silence..
+2edbe ; BUG: this writes to $4e! $6c was meant, but it does no harm
+2edc8 - b
+2edc9 EndTextOut b
+2edca EndTextCnt w
+2edcc RoadCnt w | frames to next road shape
+# Every 300 frames: fade the road out, take a new shape and colours, fade in.
+2edce RoadNext code
+2edce ; hold here until..
+2ede8 ; again
+2edfe ; the change is in the dark
+2ee04 RoadChange code
+2ee1a ; the sine steps are written into the code
+2ee4a ; low word only
+2ee66 RoadOut code
+2ee80 RoadIn code
+2eea2 RoadShapePtr p
+2eea6 RoadShapes sw 7 | step1,add1,start1,step2,add2,start2,speed
+2eeb4 - w | end
+2eeb6 RoadPalPtr p
+2eeba RoadPalList p
+2eec6 - zero
+2eeca RoadPal1 w 8 | light and dark, 8 angles * 2
+2ef0a RoadPal2 w 8
+2ef4a RoadPal3 w 8
+2ef8a RoadZoom w
+# y position of 129 lines: sum of 2 sines divided by the distance.
+2ef8c RoadCalc code
+2ef8c ; results
+smc 2ef9a RoadStep1
+smc 2efa2 RoadStep2
+smc 2efc8 RoadAdd1
+smc 2efd0 RoadAdd2
+2efb8 ; perspective
+2efe6 ; *256/distance
+2efec ; bits 5-12 = line number*32, ready for the copper list
+2eff2 ; coming closer
+# Which lines have a light square and which have a dark one
+2effa RoadSquares code
+smc 2effc RoadSpeed
+2f012 ; change every 128/5 lines
+2f02a RoadPos w
+2f02c EndTextIn code
+2f052 EndTextFade code
+2f058 ; still loading
+2f080 RoadClear code
+2f090 ; 32 bytes for each line in the copper list
+# Draw the road: from the horizon to the front. Each line of the graphics is
+# repeated from its own y to the y of the next one, so the near ones hide the
+# ones behind them - hidden surface for free.
+2f09a RoadDraw code
+2f0b4 ; low word of BandGfx
+2f0b8 ; 128 lines
+2f0be RoadLine code
+2f0c0 ; height of this line
+2f0c4 ; going up
+2f0c8 ; y*32
+2f0d0 ; colour from the angle, mean value of 2 lines
+2f0e2 ; number of rasterlines
+2f0e4 ; light or dark
+2f0ec ; bitplane address
+2f0f0 ; colour 3
+2f0f2 ; colour 2
+2f10a RoadUpDark code
+2f12c RoadDown code
+2f174 RoadDownDark code
+word 2f0b6 BandGfx&$ffff
+2f196 RoadSin1 w
+2f198 RoadSin2 w
+2f19a TheEndCols w 8 | = TheEndPal
+2f1a8 RoadY zero
+2f2aa RoadLight zero
+2f32a RoadCols zero
+2f36a EndCop cop
+
+file 2f406 src/main/script.s | the script
+# Read the next command when the time is out. The parts are called directly
+# and come back when they are finished, the fades are put into the interrupt.
+2f406 Script code
+2f406 ; still waiting?
+2f410 ScriptNext code
+2f41a ; end: use the last wait forever
+2f428 ; 1: wait, 2 bytes
+2f444 ScriptCmd code
+2f444 ; 2: fade in panel
+2f44c ; 3: next bars
+2f454 ; 4: bars again (not used)
+2f45c ; 5: transparent sphere
+2f464 ; 6: spaceship
+2f46c ; 7: vector bobs
+2f474 ; 8: one page of text
+2f47c ; 9: the same (not used)
+2f484 ; $a: THE END
+2f48c ; $b: rotating logo
+2f494 ; $c: plasma
+2f49c ; $e: page of text, load next file
+2f4a4 ; $10: tsl logo
+2f4ac ; $36: big picture
+2f4b4 ; $64: vectors
+2f4bc ; $80: fade panel out
+2f4c4 ; $81: fade panel in
+2f4cc ; $82: panel slides up (not used)
+2f4d4 ; $83: panel slides down (not used)
+2f4dc ; $ff: stop the fade
+2f4e4 ; unknown: try the next one
+2f4ec ScriptRts code
+2f4ee CmdPanelIn code
+2f4fc CmdBars code
+2f512 CmdBarsAgain code | never used
+2f520 CmdDots code
+2f530 CmdShip code
+2f540 CmdBobs code
+2f558 CmdText code
+2f570 CmdText2 code | never used
+2f588 CmdEnd code
+2f58c CmdLogo code
+2f59c CmdPlasma code
+2f5ac CmdTextLoad code
+2f5c4 CmdTsl code
+2f5cc CmdStop code
+2f5da CmdPicture code
+2f5e2 CmdVectors code
+2f5ea CmdOut code
+2f602 CmdIn code
+2f618 CmdSlideUp code | never used
+2f626 CmdSlideDown code | never used
+2f63c DoPicture code
+2f63c ; it needs the whole screen, no scroller
+2f644 ; loaded from disk
+2f652 ; panel back
+# Never used by the script, but it works: the panel slides up and
+# disappears. The bars and the start of copper list 2 are moved one line up
+# every frame.
+2f65c PanelUp code
+2f65c ; end of the panel
+2f662 ; start of the part's screen
+2f67a ; last bar is black
+2f67e ; last 32 frames: fade, too
+2f69a - code
+2f69c SlideToggle w
+# ..and comes back again
+2f69e PanelDown code
+2f6ce - w
+2f6d0 PanelIn code
+2f6d4 ; panel and bars
+2f6d8 ; scroll text
+2f722 ScrollPal w 7
+
+file 2f75c src/main/playerinit.s | start of the music
+2f75c np_init code
+2f762 ; custom chips
+2f76e ; 3 offsets in the header
+2f77c ; length of the notes: here come the samples
+2f780 ; save the interrupt vector
+2f784 ; counter 1, speed 6, no break
+2f78e ; 8 effects, every tick
+2f7be ; 5 effects, new line
+2f7dc ; end of the instruments
+2f7e6 ; offsets -> addresses
+2f7f6 ; next sample
+2f806 ; led off
+2f81e ; cia-b
+2f824 ; no interrupts from it
+2f82e ; timer a = $00ef
+2f838 ; timer a interrupt on
+2f83e ; level 6 on
+noref 2f784
+
+file 2f84c src/main/callparts.s | small parts and the titles
+# The rubber cube was assembled at $40000, but there is no free memory
+# before the module is moved. So: move it. Backwards, because..
+2f84c DoCube code
+2f858 ; ..source and destination overlap? (they don't)
+2f862 ; go
+2f86a DoVectors code
+2f86a ; the part puts its own routine there
+2f870 ; loaded from disk
+2f88a DoTsl code
+2f8a2 ; the part calls the music itself
+2f8a8 ; go
+2f8aa ; panel back
+
+# GLOBAL - TRASH - BY - SILENTS, 1 bitplane. Flash and fade to black.
+2f8b4 Titles code
+2f8c4 ; wait for line $20
+2f8e0 ; 32 colours
+2f8ea ; next picture
+2f8fa ; first line
+2f900 ; last line
+2f906 ; the last one stays 24 frames only
+2f916 TitleList p
+2f91a - b 2
+2f91c - p
+2f920 - b 2
+2f922 - p
+2f926 - b 2
+2f928 TitleEnd w
+2f92a TitlePal w 8
+2f96a TitleCop cop
+2f9ac TitleStart b
+2f9ad - b
+2f9ae - w
+word 2f9ae DIWSTOP
+2f9b0 TitleStop b
+2f9b1 - b
+2f9b2 - cop
+2f9d4 TitlePtHi cop
+2f9d6 - cop
+2f9d8 TitlePtLo cop
+2f9da - cop
+2f9dc TitleCol cop
+2f9de - cop
+2f9e2 - w 7 | 7 colours, not used (old bobs?)
+
+file 2f9f0 src/main/bobs.s | vector bobs and text
+# 57 bobs in a starfield. No sort is needed: the bobs have a fixed distance in z
+# (BobPoints has 64 of them with 4 between), we only
+# start at another one in the list. So the biggest is always the last.
+2f9f0 BobSizes w 8 | bltsize for each one, near = bigger
+2fa6e Bobs code
+2fa72 ; frames before the text
+2fa7a ; frames after
+2faa2 ; next palette for the text
+2fac8 ; dual playfield: 3 planes text, 3 planes bobs
+2fad0 ; random positions
+2fada BobsIn code
+2fafc ; bobs
+2fb26 ; now start the text writer
+2fb30 BobsText code
+2fb42 ; page finished?
+2fb4c BobsOut code
+2fb92 ; and the text
+2fbd2 BobsCnt1 b
+2fbd3 BobsCnt2 b
+2fbd4 BobsFade1 b
+2fbd5 BobsFade2 b
+# Bplcon2 is changed on the way down: the sprites and the text are in front of
+# the bobs, but not in the first lines and not below the screen.
+2fbd6 BobCop cop
+2fc44 BobPl2Lo cop
+2fc46 - cop
+2fc48 BobPl4Lo cop
+2fc4a - cop
+2fc4c BobPl6Lo cop
+2fc4e - cop
+2fc50 BobCols cop
+2fcac BobTxtCols cop
+2fcf2 BobSpeedX w
+2fcf4 BobSpeedY w
+2fcf6 BobSpeedZ w
+2fcf8 BobWait w | straight ahead for 400 frames
+2fcfa DrawBobs code
+2fd0a ; speed is 3 cosines
+2fd3a BobSwap code
+2fd3a ; swap screens
+2fd6a ; add speed to the position
+smc 2fd9e BobPosX
+smc 2fdb0 BobPosY
+smc 2fdc2 BobPosZ
+2fda4 ; must be even
+2fdd4 ; screen start - offset
+2fdde ; graphics for the size
+2fdf0 ; 4 bytes*64 -> find the one that is far away
+2fdf6 ; *6 bytes
+2fe0e ; 57 bobs
+2fe12 ; blitter nasty
+2fe26 ; last word mask = 0: source is 1 word, bob is 2
+smc 2fe44 BobAddX
+smc 2fe48 BobAddY
+smc 2fe4c BobAddZ
+2fe3e BobLoop code
+2fe4e ; z wraps
+2fe52 ; y wraps
+2fe5e ; perspective
+2fe6c ; clip
+2fe7c ; clip
+2fe92 ; y*126: 3 planes of 42 bytes
+2fea0 ; bltcon0: cookie cut
+2feb0 ; shift for a and b
+2feb6 ; gfx and mask
+2feda ; go
+2fee2 BobClear code
+2feee ; clear the other screen while we do something else
+2ff0c BobSkip code
+2ff14 - p
+2ff18 BobGfxOffs l
+# The cheapest random generator in Denmark: 5 instructions that write the
+# result into each other's operands, and round again.
+3000c RandomBobs code
+3000c ; 64 bobs, the list is there twice: no wrap test in the loop
+30012 ; 2nd copy
+smc 3002a Rnd1a
+smc 30032 Rnd1b
+smc 3003a Rnd1c
+smc 30042 Rnd1d
+smc 3004a Rnd1e
+smc 3005a Rnd2a
+smc 30062 Rnd2b
+smc 3006a Rnd2c
+smc 30072 Rnd2d
+smc 3007a Rnd2e
+3004c ; x
+3007c ; y
+30080 ; z
+3008c - zero
+30090 BobClrScr l
+word 3000e BobPoints
+word 30014 BobPoints2
+word 2fde6 BobPoints
+30094 BobScreen l
+
+file 30098 src/main/text.s | the text writer
+# Script command 8: show one page of text.
+30098 TextPage code
+3009c ; clear the text screen
+300ac ; next palette
+300d2 ; copper list
+300da ; start the writer
+300e4 ; wait until the page is finished
+300ee TextOut code
+# Script command $e: the same, but load the next file while it writes
+3012e TextLoad code
+30170 ; start the writer first..
+3017a ; ..then load
+3018c TextState b | 0 = write, 1 = let the pattern finish, 2 = ready
+3018d - b
+# The sprites: back to the upper left corner
+3018e InitSprites code
+301ce ; bit 8 of the y positions
+301fe ; first line, last line
+30280 TextIrq code
+3028a ; the pattern
+3028c ; the letters
+30298 ; the long pause is after the last letter
+302ac ; wait for the pattern
+302be ; stop
+302cc WipeAnim p
+# Move the pattern to the right. The 3 frames of animation lie side by side in
+# WipeGfx, so the next frame is just 1 word further on.
+302d0 MoveWipe code
+302d0 ; just before a new line?
+302e6 ; go left
+30356 WipeDown code
+303d6 ; carry from the last one: line 256
+30418 ; skip empty lines
+3042e ; 16 lines*120
+30436 ; end of the page?
+30456 ; ..up again: clear the y bits
+30496 WipeFrame code
+3049c ; 3 pictures
+304ba ; right border?
+304c0 ; 16 pixels to the right (every 3rd frame)
+304f0 ; copy the picture to the sprites
+3050c ; outside?
+3052e WipeEmpty code
+# One letter every 3rd frame. 0 = back to the first page, 1 = empty line,
+# 2 = start of a line.
+30538 WriteLetter code
+30542 ; speed
+30552 ; next letter
+3055c ; end of all texts
+30568 PutLetter code
+3057c ; 20 letters
+3058c ; new line: wait for the pattern
+30594 ; 16 lines*3 planes*40 bytes
+305b2 ; pause to read it
+305ce ; 16x15 pixels, 3 planes
+305f0 TextRts code
+305f2 PutSpace code
+3060c TextPos w
+3060e TextPosLo w
+30610 TextX w
+30612 TextWait w
+30614 TextPtr p
+30618 TextCop cop
+3065e TextCols cop
+
+file 306c4 src/main/dots.s | transparent sphere of 508 dots
+# Script command 5. Random points on a sphere: take the vector (0,0,990) and
+# rotate it 3 times with random angles.
+# A dot can be on two places: behind (plane 1) or in front (plane 2), and the
+# planes have different colours. So you can look through it, no mirroring.
+306c4 Dots code
+smc 306d4 DotShade | grey tones
+306ca ; colours for the distance: 8 * 32 steps
+306dc ; brighter
+306ea ; clear screens
+306fa ; multiplication table, -128..127 * -64..63
+30722 ; make the sphere
+30744 ; a busy loop: no waste of time
+3074e ; until it is out of the screen
+30762 DotSphere code
+30768 ; 509 points
+30774 ; + 1/4 = the other one of sine and cosine
+307aa Random code
+307e2 RndSeed1 w
+307e4 RndSeed2 w
+307e6 RndSeed3 w
+307e8 RndSeed4 w
+307ea RndSeed5 w
+307ec RotRandom code
+30822 ; radius 990
+smc 30830 RndSinX
+smc 30834 RndCosX
+smc 30850 RndSinY
+smc 30854 RndCosY
+smc 30870 RndSinZ
+smc 30874 RndCosZ
+30826 ; around the 1st axis
+30856 ; around the 2nd axis
+30876 ; around the 3rd axis
+3088e ; the high byte is the row in DotTab
+word 306c6 DotCols
+word 30a12 DotCols
+word 30700 DotTab
+word 30764 DotPoints
+word 30bf2 DotPoints
+word 30bf8 DotTabMid
+308a2 DotAngX w
+308a4 DotAngY w
+308a6 DotAngZ w
+308a8 DotTime w
+308aa DotY w
+308ac DotMovX w
+308ae DotMovY w
+308b0 DotMovZ w
+308b2 DotMovAdd l
+308b6 - w
+308b8 DrawDots code
+308b8 ; timeline: 0-149 come up, -299 rotate,
+308e2 ; ..-701 fly around, then fall down
+308f8 ; falling
+3091a DotFly code
+30932 DotMove code
+30932 ; the whole sphere is moved by the copper
+30956 ; zoom factor
+3095e ; y
+30974 ; x
+30980 ; scroll in both nibbles
+30992 ; rest of x with ddfstrt, 16 pixels = 8
+309ac DotComeUp code
+309c4 DotNoMove code
+309ca ; no zoom
+309d0 DotSetup code
+309da ; y by changing the bitplane address
+309e2 ; swap screens
+309f8 ; the copper clears the other one with the blitter!
+30a16 ; colours from the zoom factor
+30a3e ; sines straight into the code
+30ae2 # the nine products of the rotation matrix. Only the low byte (even) of
+30ae2 # each goes into the loop below: it is the column in DotTab
+30ae2 ; x axis
+smc 30aec MatA1
+smc 30af0 MatA2
+smc 30afc MatA3
+smc 30b00 MatA4
+smc 30b2e MatB1
+smc 30b32 MatB2
+smc 30b42 MatB3
+smc 30b46 MatB4
+smc 30b52 MatB5
+smc 30b56 MatB6
+smc 30b92 MatC1
+smc 30b96 MatC2
+smc 30ba4 MatC3
+smc 30ba8 MatC4
+smc 30bb4 MatC5
+smc 30bb8 MatC6
+smc 30c17 DotXx
+smc 30c1b DotYy
+smc 30c1f DotZz
+smc 30c23 DotXy
+smc 30c27 DotYz
+smc 30c2b DotZx
+smc 30c2f DotXz
+smc 30c33 DotYx
+smc 30c37 DotZy
+30b24 ; y axis
+30b8a ; z axis
+# 509 dots. No mul at all: 9 lookups in a table. 1 screen is 32 bytes wide
+# because of the interleave (2*16), so y*32 is only a mask.
+30bec Dot508 code
+30bfc ; plane 1 and 2
+30c0c ; 509
+30c10 DotLoop code
+30c14 ; low byte is written by the code above
+30c38 ; z: behind or in front?
+30c4a ; bset = and not or, no colour mix
+30c54 DotFront code
+30c6e - w
+30c70 DotScrLo w
+30c72 DotScrPt w
+30c74 DotScrLo2 w
+30c76 DotCop cop
+30c8c DotDdfStrt cop
+30c8e - cop
+30c90 DotDdfStop w
+30c92 - w
+30c94 - b
+30c95 DotScroll b
+30c96 - w
+30c98 - cop
+30ca0 DotCol1 cop
+30ca2 - cop
+30ca4 DotCol2 cop
+30ca6 - cop
+30ca8 DotCol3 cop
+30caa - cop
+30cb0 DotPt1 cop
+30cb2 - cop
+30cb8 DotPt2 cop
+30cba - cop
+# The copper starts the blitter below the screen. (copcon was set at start)
+30cd6 - cop
+30ce8 DotClrPt cop
+30cea - cop
+
+file 30cf2 src/main/ship.s | raytraced spaceship
+# Script command 6. An animation that was made with a raytracer. 36 frames.
+# The frames are packed: 1 bit for each byte position (192*60 pixels), if it is
+# 0 all four planes are 0 there, else 4 bytes follow.
+30cf2 Ship code
+30d18 ; fade once..
+30d1a ; ..unpack one frame..
+30d1e ; ..fade again, 25 fps
+30d38 ShipCnt w
+30d3a - w
+30d3c ShipFade code
+30d3c ; last 18 frames: fade out
+30d62 ShipIn code
+30d84 ShipPal w 8
+30da2 ShipFrame code
+30db4 ; 180 mask bytes = 1440 bytes a plane
+30db8 ShipByte code
+30dbc ShipBit code
+30dbc ; bit 0 is the first
+30dc0 ; nothing here
+30dd0 ShipCopy code
+30dde ShipNextBit code
+30df0 ; swap screens
+30e34 ; last frame? start again
+30e54 ; for the routine below. It is not in use, but this was forgotten
+30e5e ShipMaskPtr l
+word 30e5e ShipMasks
+word 30e62 ShipData
+30e62 ShipDataPtr l
+30e66 ShipAngle w
+# Not used! Sway the window with the ship from side to side and up and down,
+# with scroll, ddfstrt and the wait lines. Call it once a frame if you want to
+# see it.
+30e68 ShipSway code
+30e84 ; x: +-64 pixels
+30e90 ; scroll value in both nibbles
+30e9c ; words
+30eb4 ; y: 1/4 circle behind
+30ec6 ; +-16 lines
+30ee0 ShipCop cop
+30efa - b
+30efb ShipScroll b
+30efc - w
+word 30efc DDFSTRT
+30efe ShipDdfStrt w
+30f00 - w
+word 30f00 DDFSTOP
+30f02 ShipDdfStop w
+30f04 - cop
+30f0e ShipCols cop
+30f10 - cop
+30f5a ShipPl1 cop
+30f5c - cop
+30f5e ShipPl2 cop
+30f60 - cop
+30f62 ShipPl3 cop
+30f64 - cop
+30f66 ShipPl4 cop
+30f68 ShipTop cop
+30f70 ShipBottom cop
+30f80 ShipScreen l
+30f84 - w
+30f86 ShipScrLo2 w
+word 30f80 ShipScr+$1680
+
+file 30f88 src/main/plasma.s | rgb plasma
+# First part of the plasma copper list. The rest is made by the program.
+30f88 PlaCopStart cop
+31034 - zero | end
+# Script command $c. Two pictures with sums of 4 sines are drawn (slowly!),
+# 1x1 pixels in 16 colours. The colours change on every line, from 3 bars
+# (red, green and blue) that move up and down on their own sines.
+31038 Plasma code
+31038 ; clear all
+31048 ; copy the first part
+31066 ; 159 lines, each with 15 colours
+31074 ; 
+310d8 ; start the colours, you can see it while it draws
+310ec ; stop
+31100 PlaBit b
+31101 - b
+31102 PlaDraw code
+31102 ; table for this picture
+31110 ; 46 bytes for each line
+3112e ; 4 start angles
+3113e ; 158 lines
+31146 ; 368 pixels
+31150 ; sum of 4 sines, each 0-255
+31182 ; -> colour 0-15
+3118c ; plane 4
+31196 ; plane 3
+311a0 ; plane 2
+311aa ; plane 1
+311b8 ; next byte
+smc 311c8 PlaDx1
+smc 311cc PlaDx2
+smc 311d0 PlaDx3
+smc 311d4 PlaDx4
+smc 311ec PlaDy1
+smc 311f0 PlaDy2
+smc 311f4 PlaDy3
+smc 311f8 PlaDy4
+smc 31210 PlaNx1
+smc 31218 PlaNx2
+smc 31220 PlaNx3
+smc 31228 PlaNx4
+smc 31230 PlaNy1
+smc 31238 PlaNy2
+smc 31240 PlaNy3
+smc 31248 PlaNy4
+311c6 ; next pixel
+311ea ; next line, minus the pixels
+3120e # selfmodifying code in 2 steps: the numbers for the next picture..
+
+3124e # ..and for the one after that
+3128e ; was it the last one?
+3129a ; 2nd picture: draw it over the first one
+312a6 ; with an empty table = clear the screen nicely
+312b6 ; look at it for 8 seconds
+312d2 PlasmaIrq code
+312e4 ; 15 colours
+312e8 ; 3 angles
+3131a ; the colours are a bit behind each other
+31332 ; each has its own place in the bar table
+31362 ; one blit: red, green and blue are put together with OR,
+3136a ; red shifted by 8: D=A OR B OR C, 159 lines x 1 word
+31396 ; into the copper list, 64 bytes a line
+313a4 PlaSin1 w
+313a6 PlaSin2 w
+313a8 PlaSin3 w
+313aa PlaBars w 8 | a colour bar, only 1 nibble is used
+31796 PlaTabPtr p
+3179a PlaTabs p
+317a2 PlaTabsEnd p
+317aa PlaTab1 w 16 | sum of sines -> colour
+31bf2 PlaTab2 w 16
+word 31050 PlasmaCop
+word 310e4 PlasmaCop
+word 312d4 PlasmaBars
+
+file 32022 src/main/logo.s | rotating logos
+# Script command $b. The logo is rotated as line vector, with 2 big tables
+# instead of muls and divs. Then the picture of it is faded in.
+32022 Logos code
+32026 ; clear 2 sprites
+3203e ; clear the screens
+3204e ; multiplication table 512 * 64
+32076 ; 1/z table
+32094 ; y*40
+320aa ; own interrupt, for the blitter
+320be ; show the lines
+320c6 ; next logo in the list
+320cc ; points
+320d2 ; end of the list
+320e0 ; lines
+320e6 ; angles
+320f2 ; speeds
+32104 ; position
+32116 ; rotation centre
+32128 ; palette
+3212e ; first and last line of the picture
+32140 ; picture address
+3217c ; modulo..: bplcon1 = position
+32188 ; picture in white
+321c0 ; the lines
+321d8 LogoLoop code
+321e0 ; blitter: make the last one darker = copy to plane 2..
+321e8 ; ..and when it is ready the interrupt clears the screen
+321fa ; draw
+32204 ; until the logo is straight in front of us
+3220e LogoStop code
+32228 ; line $fc
+32250 ; flash to white
+322a0 ; the picture
+smc 322c2 LogoPalPtr
+322ba ; and fade to the real colours
+322e4 ; 2 seconds
+322fa ; fade out
+3232a ; give the interrupt back
+32342 LogoPtr p
+32346 LogoPal1 w 7
+# points.l, lines.l, angle x y z, speed x y z, position x y z, centre,
+# palette.l, first line.b, last line.b, picture.l, bplcon1
+32354 LogoList p
+3235c - w 10
+32370 - p
+32374 - b 2
+32376 - p
+3237a - w
+3237c - p
+32384 - w 10
+32398 - p
+3239c - b 2
+3239e - p
+323a2 - w
+323a4 - p
+323ac - w 10
+323c0 - p
+323c4 - b 2
+323c6 - p
+323ca - w
+323cc - zero | end
+323d0 LogoCleared w
+# Level 3 interrupt with blitter: when the copy to plane 2 is done, start
+# the clear at once. The processor does not have to wait.
+323d2 LogoIrq code
+323d2 ; vertical blank or blitter?
+smc 323ec LogoOldIrq
+stop 323ea
+323dc ; only once
+323f0 LogoAngX w
+323f2 LogoAngY w
+323f4 LogoAngZ w
+323f6 LogoSwap code
+32422 LogoClear code
+3244e LogoCopy code
+3244e ; the old picture goes to plane 2 = shadow
+3248c ; interrupt when it is ready
+32494 LogoScrHi w
+32496 LogoScrLo2 w
+32498 LogoScr w
+3249a LogoScrLo w
+3249c LogoFlag w
+# Rotate all points. x*cos etc. comes from RotTab: row = coefficient, column =
+# coordinate -32..31.
+3249e LogoRotate code
+smc 324a0 LogoSpdX
+smc 324a8 LogoSpdY
+smc 324b0 LogoSpdZ
+324d6 ; sines into the code
+smc 3254e RotSinY1
+smc 32552 RotCosY1
+smc 32562 RotSinZ1
+smc 32566 RotCosZ1
+smc 3259c RotSinX
+smc 325a0 RotCosX
+smc 325b4 RotSinY2
+smc 325b8 RotCosY2
+smc 325ca RotSinZ2
+smc 325ce RotCosZ2
+smc 3260a LogoCenX
+smc 32624 LogoCenY
+smc 3263e LogoCenZ
+smc 32696 RotXx
+smc 3269e RotYx
+smc 326aa RotXy
+smc 326b2 RotZx
+smc 326be RotXz
+smc 326c6 RotZz
+smc 326ce LogoPosZ
+smc 326d6 LogoPosY
+smc 326da LogoPosX
+32542 ; rotate (254,0,0) = first column of the matrix
+32572 ; *128 = row in the table
+32590 ; rotate (0,254,0) = second column
+32602 ; flat logo: z is always 0, so 6 lookups are enough
+32608 ; where is the centre now?
+32656 ; move so it comes home
+3266e LogoPoints code
+3268a ; middle of the table
+326d0 ; z -> 1/z
+326ec ; centre of the screen
+326fa LogoLines code
+# Clipped lines. The 4 borders are done one after the other.
+32732 LogoNextLine code
+32740 ; 2 points
+32748 ; left
+32780 ; top
+327c8 ; bottom
+32810 ; right. The part outside becomes a line in the border: only
+3281c ; needed for filled vectors, but it is the same routine
+word 32054 RotTab
+word 32078 DivTab
+word 32604 RotTabMid
+word 3267a RotTabMid
+word 32680 DivTab
+32878 LogoDoLine code
+3287a LogoNoDraw code
+3287e LogoOutside code
+32888 LogoLineEnd code
+3288a LogoNoLine code
+# Blitter line for filled vectors: exclusive or and 1 dot per line. d0-d3 =
+# x1,y1,x2,y2
+3288c LogoLine code
+32890 ; always draw upwards
+3289c ; find the octant
+328c0 ; x and 15 is the shift
+328c8 ; a exclusive or c
+328d0 ; y*40, no mulu
+328e2 ; bltcon1 for this octant
+328e8 ; don't touch the registers before it is ready
+328f8 ; sign bit
+328fc ; 2*dy-dx
+32902 ; 2*dy-2*dx
+32916 ; length+1, 2 words wide
+32922 LogoOctants b 8
+3292a LogoY40 zero | from line -80
+329ca LogoY40Mid zero
+32a6a LogoCop2 cop | the picture
+32a78 LogoCon1 w
+32a7a - cop
+32a90 LogoPt1Hi w
+32a92 - cop
+32a94 LogoPt1Lo w
+32a96 - cop
+32a98 LogoPt2Hi w
+32a9a - cop
+32a9c LogoPt2Lo w
+32a9e - cop
+32aa0 LogoPt3Hi w
+32aa2 - cop
+32aa4 LogoPt3Lo w
+32aa6 - cop
+32aa8 LogoCols w
+32aaa - cop
+32aac LogoCol2 w
+32aae - cop
+32ab0 LogoCol3 w
+32ab2 - cop
+32ab4 LogoCol4 w
+32ab6 - cop
+32ab8 LogoCol5 w
+32aba - cop
+32abc LogoCol6 w
+32abe - cop
+32ac0 LogoCol7 w
+32ac2 LogoTop cop
+32aca LogoBottom cop
+32ada LogoCop cop | the lines
+32b08 LogoLineCol1 w
+32b0a - cop
+32b0c LogoLineCol2 w
+32b0e - cop
+32b10 LogoLineCol3 w
+32b12 - cop
+32b1c LogoPl1 w
+32b1e - cop
+32b20 LogoPl2 w
+32b22 - cop
+32b3a LogoPts p
+32b3e LogoLnes p
+32b42 LogoXY zero | x,y on the screen, 100 points
+
+file 32cd2 src/main/data.s | objects, script and texts
+# Points: number-1, then x,y. Lines: 2 pointers to screen points, 0 = end.
+32cd2 Logo1Pts w 1
+32cd4 - sw 8
+32dfc Logo1Lines p
+33050 Logo2Pts w 1
+33052 - sw 8
+331c2 Logo2Lines p
+334be Logo3Pts w 1
+334c0 - sw 8
+335e4 Logo3Lines p
+
+# THE SCRIPT. The whole demo is here.
+33868 ScriptData b | next colours for the bars
+33869 - b | wait 32 frames
+3386c - b | stop the fade
+3386d - b | bobs and a page of text
+3386e - b | text
+3386f - b | logo
+33870 - b | text
+33871 - b | logo
+33872 - b | text
+33873 - b | logo
+33874 - b | panel in
+33875 - b | wait 32 frames
+33878 - b | stop the fade
+33879 - b | text, and load the next file
+3387a - b | vectors, next scene
+3387b - b | text, and load the next file
+3387c - b | panel out
+3387d - b | wait 32 frames
+33880 - b | stop the fade
+33881 - b | the picture
+33882 - b | panel in
+33883 - b | wait 32 frames
+33886 - b | stop the fade
+33887 - b | text
+33888 - b | transparent sphere
+33889 - b | text, and load the next file
+3388a - b | spaceship
+3388b - b | bobs and a page of text
+3388c - b | text
+3388d - b | plasma
+3388e - b | text
+3388f - b | panel out
+33890 - b | wait 32 frames
+33893 - b | stop the fade
+33894 - b | tsl logo
+33895 - b | panel in
+33896 - b | wait 32 frames
+33899 - b | stop the fade
+3389a - b | text
+3389b - b | vectors, next scene
+3389c - b | text
+3389d - b | THE END
+3389e ScriptEnd b | wait 40 frames
+338a1 - b
+338a2 ScriptPtr p
+# 4 palettes for the text, 7 colours each
+338a6 TextPals w 7
+338de TextPalPtr p
+338e2 TextPalList w 1 | which palette for the pages, offset
+# The pages. $02 = new line, $01 = empty line. Every page has 8 lines.
+338fc TextPages txt
+33caa TextPal5 w 7 | not used
+33cb8 TextFont bin data/gfx/textfont_768x15x3.raw | 48 letters 16x15
+34d98 WipeGfx bin data/gfx/wipe_304x16x2_ni.raw | 3 frames, mixed
+
+file 35258 src/main/gfx3.s | bobs, logos and titles
+35258 BobGfx bin data/gfx/bobs.raw
+354d0 BobPal w 7
+354de BobMask bin data/gfx/bobs_mask.raw
+35754 TslCode bin build/tsl.bin | src/tsl.s, moved to $58000
+3767a Logo3Gfx bin data/gfx/logo3_176x88x3.raw
+38d2a - w
+38d2c Logo3Pal w 7
+38d3a Logo2Gfx bin data/gfx/logo2_176x79x3.raw
+3a198 - w
+3a19a Logo2Pal w 7
+3a1a8 Logo1Gfx bin data/gfx/logo1_176x92x3.raw
+3b960 Logo1Pal w 8 | the right colours, but LogoPal1 is used
+3b970 CubeCode bin build/cube.bin | src/cube.s, moved to $40000
+3d4ca TitleGfx1 bin data/gfx/title_global_320x97x1.raw
+3e3f2 TitleGfx2 bin data/gfx/title_trash_320x97x1.raw
+3f31a TitleGfx3 bin data/gfx/title_by_320x194x1.raw
+4116a TitleGfx4 bin data/gfx/title_silents_320x97x1.raw
+42092 MusicMod bin data/music/main.noisepacker | 23 samples, 47 positions
+# The music ends here. The rest of the 25 cylinders is empty except for 3 bytes
+# that lie 46 bytes apart: 3 lines from a screen of the vector part ($68000),
+# that was still in the memory when the file was saved.
+66c3c Leftover bin data/leftovers/main_tail.bin
+
+word 2e514 VectorPart
+word 2e51a PicturePart
+word 2e520 ShipMasks
+word 2e526 LastPart
+
+word 30090 BobScr1
+word 30094 BobScr2
+word 2e530 MFMBuf

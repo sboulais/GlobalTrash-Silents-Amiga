@@ -1,0 +1,427 @@
+# Cylinder 0-9 of the disk. Everything runs at the address it is loaded to,
+# so disk offset 0 = $84. That is why the org looks so strange: the boot block
+# just loads itself again together with the rest of the intro.
+#
+#   $00084  boot block, trackloader, start up
+#   $00472  noisetracker replay
+#   $00c42  mod.intro(hunting)
+#   $08dd6  the intro (runs in the interrupt while we are loading)
+#   $090fe  copperlists and pictures
+#   $19e86  mfm buffer (and ... see the note there!)
+output src/intro.s
+title GLOBAL TRASH part 1: boot, loader and intro
+include src/hardware.i
+
+equ ExecBase 4 | pointer to exec.library
+equ Vec_Reset 8 | the reset code is copied here
+equ Vec_Reset2 c
+equ Vec_Reset3 10
+equ LogoCopy 78000 | clean copy of the logo
+equ ShineBuf 7c000 | the light, cut by the stencil
+equ Stack 7ff00
+equ ClearMem 60000 | is cleared, good for clearing registers
+equ MainPrg 24e2e | long: start address of the main program
+equ KickReset fc00d0 | RESET in kickstart 1.2/1.3
+const mfm_size $1600 | one track side = 11 sectors
+const n_note 0 | note and command from the pattern
+const n_cmd 2
+const n_cmdlo 3
+const n_start 4
+const n_length 8
+const n_loopstart $a
+const n_replen $e
+const n_period $10
+const n_volume $13
+const n_toneportdir $14
+const n_toneportspd $15
+const n_wantedper $16
+const n_vibcmd $18
+const n_vibpos $19
+const n_dmabit $1a
+const ac_len 4 | audio channel registers
+const ac_per 6
+const ac_vol 8
+fields 664 b02 a5 4=ac_len 6=ac_per 8=ac_vol
+fields 720 b02 a4 2=n_cmd 3=n_cmdlo 4=n_start 8=n_length a=n_loopstart e=n_replen 10=n_period 12=n_volume-1 13=n_volume 14=n_toneportdir 15=n_toneportspd 16=n_wantedper 18=n_vibcmd 19=n_vibpos 1a=n_dmabit
+fields 664 6dc a4 13=n_volume
+fields 5c2 5fc a4 a=n_loopstart e=n_replen 26=n_loopstart+$1c 2a=n_replen+$1c 42=n_loopstart+$38 46=n_replen+$38 5e=n_loopstart+$54 62=n_replen+$54
+fields 5c2 600 a3 a0=AUD0LCH a4=AUD0LEN b0=AUD1LCH b4=AUD1LEN c0=AUD2LCH c4=AUD2LEN d0=AUD3LCH d4=AUD3LEN
+fields 472 4fc a0 a8=AUD0VOL b8=AUD1VOL c8=AUD2VOL d8=AUD3VOL
+entry 90 1c4
+
+file 84 src/intro/boot.s | the boot block
+# Kickstart loads these 1024 bytes anywhere it likes and jumps to BootCode.
+# We move the loader to $104 and forget all about dos.
+84 BootBlock asc
+88 - l | boot checksum
+8c - l | should be 880. nobody cares
+90 BootCode code
+90 ; pc relative: we don't know where we are
+94 ; ..but this is where we want to be
+aa BootText str 56 | hej lamer
+104 LoadNext code
+# Trackloader. Reads raw mfm with the hardware, all disks are normal
+# amigados format (11 sectors, sync $4489), so they can be made with a
+# normal copy program.
+#
+# LoadNext: load the next file in the list. A file is a number of whole
+# cylinders. When the list is out we start again from the top.
+file 104 src/intro/loader.s | trackloader
+104 ; d0 = first cylinder
+106 ; d1 = number of cylinders-1
+10e ; get first cylinder, $ff = end of list
+11c ; load address
+11e ; a1 is counted up by ReadTrack
+122 ; direction: inwards
+134 ; lower head
+13c ; the intro looks at this one, too
+148 ; upper head
+160 ; ready for next time
+168 MotorOn code
+168 ; deselect with motor bit low..
+170 ; ..and select df0: motor is latched on
+178 ; wait for the motor to spin up
+182 MotorOff code
+194 SeekCyl code
+194 ; d0 = wanted cylinder
+19c ; we are there allready
+1a0 ; direction: outwards
+1ac ; direction: inwards
+1b4 ; minus 1 because of the dbf
+1bc ; remember where we are
+# Never called! The drive is on cylinder 0 after the boot, so there
+# was no need for it.
+1c4 SeekZero code
+1cc ; /track0
+1e4 Step code
+1e4 ; step pulse
+1f4 ; wait for /rdy
+# Read one track side to MFMBuf and decode it to a1.
+200 ReadTrack code
+200 ; clear all adkcon bits
+206 ; mfm, sync on word
+smc 20e ReadBuf | set by the intro
+20c ; set by the intro
+214 ; clear dsksyn and dskblk
+220 ; wait until we see a sync word
+228 ; dma off first..
+22e ; ..and write it twice to start
+23a ; wait for disk block interrupt
+242 ; a0 = where this track goes
+244 ; mfm mask
+smc 24c DecodeBuf | set by the intro
+250 ; 11 sectors
+254 ; look for the sync
+25a ; 2 sync words? skip them both
+262 ; decode the header long: $ff,track,sector,gap
+270 ; only the sector number is left
+274 ; *512
+278 ; so it does not matter which sector comes first
+27a ; skip rest of the header and the checksums (who needs them)
+280 ; even bits are 512 bytes further on
+284 ; odd bits
+298 ; next track
+noref 298
+word 29a mfm_size
+# Wait d5 ticks with cia-b timer a
+2a0 TimerWait code
+2aa ; one shot
+2b4 ; no interrupts from here
+2bc ; low byte
+2c4 ; high byte starts the timer
+2ca ; timed out?
+# The files: first cylinder, number of cylinders-1, address
+2d6 LoadList b 2 | cyl 0: this file, once more
+2d8 - p
+2dc - b 2 | cyl 1-3: the rest of the music
+2de - l
+2e2 - b 2 | cyl 4-9: the intro
+2e4 - l
+2e8 - b 2 | cyl 10-34: the main program
+2ea - l
+2ee - b | end of list
+2ef CurCyl b | cylinder the head is on
+2f0 CurSide b | 0 = lower, 1 = upper side
+2f1 - b
+2f2 LoadPtr p | next file in the list
+2f6 BlankCop cop
+302 NoInt w | rte
+word 302 $4e73
+
+file 304 src/intro/startup.s | take over the machine
+# 12 bytes that are copied to address $8. From now on "jmp $8" anywhere in
+# the demo makes a reset: exec's Supervisor() calls the RESET code in the
+# kickstart. The address after jmp is taken from the library jump table.
+304 ResetCode code
+smc 308 ResetCode2
+stop 30a
+310 Start code
+310 ; exec
+316 ; move the reset code to $8..
+32a ; ..with the address of Supervisor()
+338 ; screen off
+340 ; any write will do
+344 ; led off = filter off
+34c ; address 0..
+350 ; ..clear the first long
+352 ; skip execbase
+354 ; skip the reset code
+35c ; an rte in all other vectors
+366 ; all interrupts off, no requests
+36e ; all dma off
+374 ; dma on, blitter nasty
+# clear the whole memory with the blitter, 128k at a time
+382 ; fuld skrald paa alt hukommelse
+386 ; just after the boot block
+38e ; size 0 = 1024*64 words
+3c8 ; the last one goes to $80000 exactly
+3de ; blitter not nasty anymore
+3e4 ; stack below the loader
+3ea ; trap 0 =
+3f2 ; supervisor please
+noref 386 39c 3b2
+3f4 SuperMode code
+3f4 ; interrupts are welcome
+3fe ; clear all registers from cleared memory
+406 ; keep it running until the main program is in
+40a ; cyl 0: load this file again, now all of it
+40e ; most samples are not loaded yet, but the patterns are
+410 ; and off we go
+41e ; cyl 1-3: load the samples while we play them!
+422 ; and now the intro
+# Level 3 interrupt: music, and the intro when it is loaded.
+428 VBlank code
+428 ; our interrupt?
+43e ; is the intro running?
+44e ; are we loading..
+458 ; ..cylinder 4-9 = the pictures..
+462 ; ..yes, then the first 4 are ok: start it
+470 IntroState b | 0 = wait, 1-5 = see Intro
+471 - b
+
+# Good old noisetracker replay with 3 changes:
+#  - arpeggio finds the period in a table, no divu
+#  - vibrato from noisetracker 2.0
+#  - mt_master: all volumes are multiplied by it, so we can fade the music
+file 472 src/intro/replay.s | noisetracker replay
+472 mt_init code
+47c ; song positions
+480 ; find the highest pattern number
+498 ; samples come after the last pattern
+4a6 ; no noise from empty samples
+4b2 ; next instrument
+4bc ; led off
+4c4 ; default speed
+4fc mt_end code
+51e mt_music code
+528 ; count ticks
+536 ; not a new line yet
+53a ; new line
+56c ; channel 1
+57c ; channel 2
+58c ; channel 3
+59c ; channel 4
+5aa ; any new samples?
+5b0 ; wait for the dma to stop
+5b8 ; start all together
+5be ; wait again before we set the loops
+5c2 ; set the repeat part
+5fc ; next line
+604 ; 64 lines*16 bytes
+60e mt_nextpos code
+62c ; end of song?
+632 ; yes, restart position
+63a mt_exit code
+# wait 4-5 rasterlines
+648 mt_dmawait code
+664 mt_checkfx code
+66e ; volume*master/128
+6e0 mt_instroffs w 8 | instrument number*30
+720 mt_playvoice code
+720 ; get the note
+72a ; instrument number, low nibble
+72c ; and high nibble
+736 ; pointers - 4, there is no instrument 0
+744 ; offset to the sample info
+756 ; repeat offset
+75c ; no loop
+778 mt_noloop code
+782 mt_loadregs code
+78e ; fade it
+79a mt_setregs code
+79c ; period?
+7a4 ; empty sample?
+7b8 ; tone portamento + volslide
+7be ; tone portamento
+7c4 mt_setperiod code
+7ce ; stop the dma
+7d6 ; restart the vibrato
+7da ; sample start
+7de ; length
+7e4 ; period
+7ee ; dma bits to start
+7f8 mt_nosample code
+804 mt_setport code
+81e ; go up
+828 mt_clrport code
+82e mt_toneport code
+83c mt_toneslide code
+866 mt_setper code
+86c - code
+86e mt_portup code
+88e mt_sin b 8 | half a sine
+8ae mt_vibrato code
+8b8 mt_vibra2 code
+8f8 mt_arplist b 8 | tick modulo 3, no divu here
+918 mt_arpeggio code
+948 ; find the note we are playing
+94c ; 36 notes+1
+95e ; take the one x halfnotes above
+966 mt_pernop code
+96e mt_checkcom code
+980 ; 0 arpeggio
+988 ; 1 slide up
+98e ; 2 slide down
+994 ; 3 tone portamento
+99c ; 4 vibrato
+9a4 ; 5 portamento + volslide
+9aa ; 6 vibrato + volslide
+9b6 ; a volslide
+9ba mt_portaup code
+9ce ; b-3 is the highest
+9dc mt_portadown code
+9f0 ; c-1 is the lowest
+9fe mt_vibvol code
+a04 mt_portvol code
+a08 mt_volslide code
+a38 mt_voldown code
+a5e mt_checkcom2 code
+a6a ; e led
+a70 ; d pattern break
+a76 ; b song jump
+a7c ; c set volume
+a82 ; f set speed
+a86 mt_filter code
+aa0 mt_patbreak code
+aaa mt_songjmp code
+ac0 mt_setvol code
+ac8 ; 64 is max
+adc ; BUG: the faded volume is saved and faded once more next tick
+ae6 mt_setspeed code
+af8 ; speed 0 would stop the song
+b02 mt_periods w 12 | c-1 to b-3
+b4c mt_speed b
+b4d mt_counter b
+b4e mt_pattpos w
+b50 mt_songpos b
+b51 mt_break b
+b52 mt_dmacon w
+b54 mt_samplestarts zero | 31 pointers
+bd0 mt_voice1 w 7
+bec mt_voice2 w 7
+c08 mt_voice3 w 7
+c24 mt_voice4 w 7
+c40 mt_master w | 128 = full volume
+c42 mt_data bin data/music/mod.intro(hunting) | 7 samples, 5 patterns
+
+file 8dd6 src/intro/intro.s | the intro
+# Called from the interrupt, so the pictures move while the main program is
+# loading. IntroState is counted up when a step is finished:
+#   1 fade the text in, wait until the loader has reached cylinder 24
+#   2 fade the text out
+#   3 make a copy of the logo and change to the big picture
+#   4 fade the picture in, let the logo shine
+#   5 (set by MainIntro when all is loaded) fade picture and music out
+8dd6 Intro code
+8dd6 ; tell MainIntro we have a new frame
+8e1a IntroTextIn code
+8e1a ; wait a little first
+8e2a ; 4 colours
+8e4c ; picture is ready: show it
+8e54 ; still time to read it?
+8e72 IntroFrame b
+8e73 IntroWait b
+8e74 FadeOutCnt b | 16 steps
+8e75 - b
+8e76 IntroTextOut code
+8e92 ; 16 steps and it is gone
+8ea6 ShineCnt b
+8ea7 TextOutCnt b
+# The logo is in line 72-85 of the picture. The 5 planes are interleaved, so
+# one blit of 14*5 = 70 rows takes them all. Keep a clean copy of it.
+8ea8 IntroCopy code
+8eb8 ; straight copy
+8ed6 ; show the big picture
+8ee8 IntroToggle w | every 2nd frame
+8eea IntroShine code
+8ef2 ; fade only every 2nd frame
+8f02 ; 32 colours
+# Let a light run over the logo, 2 blits:
+#   ShineBuf = shape of the light AND NOT stencil of the logo
+#   picture  = light where ShineBuf is set, else the clean copy
+8f18 DoShine code
+8f28 ; every 4th frame..
+smc 8f3a ShineX | x position
+8f32 ; ..1 pixel to the right
+8f3c ; low 4 bits is the shift
+8f4a ; 2nd blit: D=AB OR (NOT B)C
+8f50 ; 1st blit: D=A AND NOT B
+8f56 ; the rest is words..
+8f5c ; ..*2 = bytes
+8f5e ; clean copy
+8f64 ; the picture on the screen
+8f6a ; stencil
+8f86 ; shape of the light
+8fa4 ; 70 rows x 3 words
+8fc0 ; colours of the light
+8fe8 ; 70 rows x 3 words
+8ff0 IntroPicOut code
+8ff0 ; finished? then fade the music
+9004 ; 16 steps
+# this rts can not be reached
+902a - w | rts
+word 902a $4e75
+902c IntroMusicOut code
+9034 ; mt_master down to 0
+
+# Load the pictures, start the intro and load the main program behind it.
+#
+# Here is a funny one: the read buffer is moved to the end of the pictures..
+# but it was there allready! (it must have been somewhere else in an older
+# version). And because the load above goes all the way to $1b884, the buffer
+# is inside the last track of it. Track 9.1 is damaged by itself, but there is
+# nothing we need on it, so nobody saw it.
+903c MainIntro code
+903c ; cyl 4-9: the pictures
+9056 ; cyl 10-34: the main program (takes a while..)
+905c ; finally some peace
+9062 ; show the picture 2 more seconds
+907e ; fade out
+9086 ; wait for silence
+9096 ; everything off
+90a2 ; the first long in the main program is its start
+# Move colour d0 one step towards colour d1, r g and b one by one.
+90aa FadeColour code
+90b6 ; red
+90c4 ; green
+90de ; blue
+
+file 90fe src/intro/gfx.s | copperlists and pictures
+90fe TextCop cop
+9164 TextCopCols cop
+9186 TextPal w 4
+918e TextGfx bin data/gfx/intro_text_320x171x2.raw
+c6fe PicCop cop
+c764 PicCopCols cop
+c80e PicPal w 8
+c84e PicGfx bin data/gfx/intro_picture_320x256x5.raw
+1904e LogoStencil bin data/gfx/intro_logostencil_320x14x5.raw | where the light is not allowed
+19b3e ShineMask bin data/gfx/intro_shinemask_48x14x5.raw
+19ce2 ShineGfx bin data/gfx/intro_shine_48x14x5.raw
+# The rest of cylinder 9 is loaded, too, but never used. We read the disk
+# to this place (and so it destroys itself while it is loading).
+19e86 MFMBuf bin data/leftovers/intro_tail.bin | leftovers
+
+word 2ea MainPrg
+word 2de BootBlock+$2c00
+word 2e4 BootBlock+$b000

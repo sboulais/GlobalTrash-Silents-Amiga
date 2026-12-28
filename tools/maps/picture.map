@@ -1,0 +1,52 @@
+# The big GLOBAL TRASH picture by Sionic: 368x290 (overscan), 32 colours.
+# Loaded from cylinder 38-43 to $58000.
+#
+# It fades in from the top with 16 steps, and every second line has its own 32
+# colours in the copperlist. Only a window of 16 lines moves down
+# through the list, so 512 colours are enough for each frame.
+output src/picture.s
+title GLOBAL TRASH: the picture by Sionic
+include src/hardware.i
+
+equ PicList 686e0 | the real copperlist, after the picture
+const FADESTEP 4+32*4 | one line in the copperlist
+
+file 58000 src/picture/main.s | fade in, fade out
+58000 PicturePart code
+58000 ; copy the start of the copperlist
+5801e ; first line with colours
+5802a ; line 4, position $e1
+58030 ; 151 lines
+58034 ; 32 colours, all black
+5804a ; every second line
+5805a ; go
+5806c ; 500 frames
+58070 ; wait for line 312
+smc 58088 FadeOutPtr
+# Fade out. All lines have the same colours now, so the first is
+# enough: put the end of the copperlist after it.
+58086 PicFadeOut code
+5809a ; 16 steps
+580b6 FadeAll code
+smc 580b8 FadeOutPtr2
+580c2 ; to black
+580d4 FadeWindow code
+smc 580d6 FadeInPtr
+580dc ; 16 lines
+580ec ; right colour already?
+58100 ; jump over the wait
+58106 ; move the window one line down
+58124 FadeReady code
+5812c PicWait w | counted down, but not used
+5812e FadeLine w
+# d0 = colour now, d1 = the colour we want. One step for r, g and b.
+58130 PicFade code
+58134 ; red
+58146 ; green
+58160 ; blue
+5817c PicCop cop
+58214 PicPal w 8
+58254 PicGfx bin data/gfx/picture_368x290x5_ni.raw | bitplane after bitplane
+# The copperlist is made here when the program runs. The disk has
+# the first $120 bytes of it: the memory was saved after a test run!
+686e0 PicLeftover bin data/leftovers/picture_tail.bin

@@ -1,0 +1,464 @@
+# The turning TSL logo. Assembled first and included in src/main.s as a binary,
+# which copies it to $58000 when the picture has left the memory.
+#
+# This is the older brother of src/vectors.s and src/cube.s: one object, 4
+# bitplanes, 352 pixels wide and 256 lines high. The points have 3 bits below the
+# dot, so slow movements look smooth.
+#
+# The left mouse button stops this part!
+output src/tsl.s
+title GLOBAL TRASH: the TSL logo
+include src/hardware.i
+
+equ Mul192Neg 59f26 | y*192 from line -128, at the end of the code
+equ Mul192 5a026
+equ TslPoints 5a128 | x,y on the screen
+equ TslCentre 5a1e8 | the last point
+equ TslEdgeList 5a1ec | pointers to the colours of the edges
+equ TslEdges 5a3ac | 2 pointers and the colour
+equ TslBuf1 5b14c
+equ TslBuf2 5b94c
+equ TslWork 5c000 | the outlines, 384x256x4
+equ TslScr1 68000
+equ TslScr2 74000
+
+file 58000 src/tsl/main.s | start and main loop
+58000 TslPart code | a0 = music player
+5800c ; blitter nasty off
+58024 ; y*192
+58034 ; clear 512 lines of 48 words
+58068 ; swap screens
+5806c ; interrupt for the music only
+5808c ; wait for line 312
+580a0 ; go
+580a4 ; back to the old interrupt
+580b4 TslRts code
+580b6 TslIrq code
+smc 580c6 MusicPtr
+580ca ; count frames
+580de TslIrqBlit code
+580fc TslD0 w
+580fe TslFrame b
+580ff - b
+58100 - w 4 | not used
+58108 TslOldIrq w | OOPS: a long is saved here. The 1 plane line in the table is lost
+# For 1 to 5 bitplanes: colours-1 and bplcon0, modulo, pointer to y*n. Only
+# 4 planes are used in the demo.
+5810a PlaneTab w
+5810e - p
+58112 - w
+58116 - p
+5811a - w
+5811e - p
+58122 - w
+58126 - p
+5812a - w
+5812e - p
+58132 TslInit code
+5813a ; number of planes
+58154 ; look in the table
+58158 ; modulo of both sides
+58182 ; colours
+5818c ; type 0 = polygons, there is no other
+58194 TslSwap code
+581aa ; 4 planes, 48 bytes between them
+# Find the edges of the object. An edge used by two polygons is drawn only
+# once, with both colours exclusive ored.
+581ea TslStart code
+58202 ; lists
+5820e TslStart2 code
+5820e ; corners
+58218 ; next edge
+5821c ; smallest pointer first
+58224 ; have we got it?
+5823c ; no: new edge
+58242 ; +1: low byte of the colour word
+58248 ; yes
+5825a ; end of list
+58266 TslWait code
+58266 ; not too fast: wait for 2 frames
+58270 TslLoop code
+
+58282 ; flash
+58286 ; copy and fill
+5828a ; swap
+5828e ; rotate
+58292 ; hidden surfaces
+58296 ; colour of the edges
+5829a ; clip
+5829e ; remove old lines
+582a2 ; draw new
+582a6 ; follow the centre
+582aa ; next movement?
+582ae ; flash once more
+582b2 ; left mouse button = skip this part
+582be ; the colour list has started from the beginning?
+582cc ; 12 times and we are ready
+582da TslRounds w
+
+file 582dc src/tsl/flash.s | colours
+# Colour 1-7 are the front of the logo and get one colour from the list. Colour
+# 8-15 are the back side and get another one, 7 steps later.
+582dc TslFlash code
+582dc ; next colour, low word is enough
+582ea ; end of list?
+58306 ; colour 1-7
+58312 ; 7 steps
+5832a ; saved as constant in TslHidden, but not used there
+58330 ; colour 8-15
+58362 FlashPtr p
+58366 FlashCols w 8
+583a6 TslNextCol code
+583a8 ; end of list?
+
+file 583b6 src/tsl/lines.s | hidden surfaces, clip and lines
+583b6 TslHidden code
+583be TslHidden2 code
+583c0 ; 3 corners
+583d8 ; 2 vectors
+583e0 ; cross
+smc 583e6 TslSide
+583ec ; visible from the front?
+583f6 ; bit 15 = draw it
+583fc ; next polygon
+58414 TslBack code
+58418 ; visible from behind?
+58440 TslSideCol w | written here, but nobody reads it
+# Clip the edges and store blitter values for them.
+58442 TslClip code
+58442 ; swap the 2 lists
+58474 TslNextEdge code
+58478 ; end of list?
+58482 ; no colour = don't draw
+58486 ; clear the colour for the next frame
+58492 ; now 1/1 pixels
+5849a ; left
+584d8 ; top
+58526 ; bottom
+58574 ; right
+58584 ; the part outside becomes a line in the border, or the fill leaks
+585e8 TslDoLine code
+585ea TslLineEnd code
+585ee TslRight code
+585fa TslClipEnd code
+58602 TslNoLine code
+58604 TslLine code
+58604 ; horizontal: not for fill
+5860e ; one line shorter
+58610 ; find octant
+58636 ; shift and minterm: exclusive or
+58644 ; address
+5865a ; octant -> bltcon1
+58674 ; store
+5867a TslErase code
+58688 TslDraw code
+58694 TslBlit code
+58694 ; blitter nasty on while we wait
+586a8 ; the same for all lines
+586ce TslNextBlit code
+586e2 ; plane 1
+58700 ; plane 2
+5872c ; plane 3
+58758 ; plane 4
+58784 TslBlitEnd code
+5878c TslSkipPoly code
+# All edges of a visible polygon get its colour, with exclusive or.
+587a0 TslColour code
+587b0 TslColour2 code
+587b2 ; bit 15 set?
+
+file 587dc src/tsl/rotate.s | copy, rotate and move
+# Copy and fill in one blit. Only the smallest box around the object, old
+# and new together.
+587dc TslCopy code
+587dc ; biggest x..
+587f0 ; smallest x..
+58804 ; biggest y..
+58818 ; smallest y of the two boxes
+58856 ; height * planes
+58862 ; from the last line
+58870 ; width
+58898 ; D=A, exclusive fill, descending
+# Rotate all points and find the box around them.
+588be TslRotate code
+588c4 ; remember the 2 old boxes
+588da ; middle of the screen
+588f8 TslRotate2 code
+588f8 ; around y
+smc 58900 TslAngY
+smc 58918 TslAngZ
+smc 58932 TslDist
+smc 5893a TslMidX
+smc 5893e TslMidY
+58914 ; around z
+5892a ; 3 bits below the dot
+58930 ; perspective
+58944 ; compare with the box
+58960 ; y
+58980 ; box may not be bigger than the screen
+589b8 TslSpeed code
+smc 589ba TslSpdY
+smc 589c2 TslSpdZ
+# The camera follows the last point of the object: 1/8 of the way for every
+# picture. TslMoves can move that point.
+589d8 ; distance
+589e8 TslFollow code
+589fc ; 1/8 of the way
+58a0e TslTimer w
+58a10 TslMove code
+58a20 ; new speeds
+58a2c ; new place for the camera to look at
+# Nobody calls this: start the movements from the beginning.
+58a46 TslMoveReset code
+58a52 TslMovePtr p
+# speed y,z, camera point x,y,z, frames
+58a56 TslMoves sw 6
+58a92 TslOctants b 8
+58a9a TslPtsPtr l
+58a9e TslPolyPtr l
+58aa2 TslNew l | end of the lists, they grow downwards
+58aa6 TslNew2 l
+58aaa TslOld l
+58aae TslOld2 l
+58ab2 TslMaxX w
+58ab4 TslMinX w
+58ab6 TslMaxY w
+58ab8 TslMinY w
+58aba - w 4 | the box before
+58ac2 TslMaxX2 w | and the one before that
+58ac4 TslMinX2 w
+58ac6 TslMaxY2 w
+58ac8 TslMinY2 w
+58aca TslScr l
+58ace TslScrB l
+58ad2 TslModulo w
+58ad4 TslPlanes w
+58ad6 TslMulPtr l
+58ada TslObject l
+word 58aa2 TslBuf1
+word 58aa6 TslBuf2
+word 58aaa TslBuf1
+word 58aae TslBuf2
+word 58aca TslScr1
+word 58ace TslScr2
+
+file 58ade src/tsl/data.s | copperlist and object
+58ade TslCop cop
+entry 580b6
+entry 58a46
+58b44 TslCols w
+58b46 - cop
+58b60 TslCols2 w
+58b62 - cop
+58b64 TslCol9 w
+58b66 - cop
+58b68 TslCol10 w
+58b6a - cop
+58b6c TslCol11 w
+58b6e - cop
+58b70 TslCol12 w
+58b72 - cop
+58b74 TslCol13 w
+58b76 - cop
+58b78 TslCol14 w
+58b7a - cop
+58b7c TslCol15 w
+58b7e - cop
+58b80 TslPl1Hi w
+58b82 - cop
+58b84 TslPl2Hi w
+58b86 - cop
+58b88 TslPl3Hi w
+58b8a - cop
+58b8c TslPl4Hi w
+58b8e - cop
+58b90 TslPl1Lo w
+58b92 - cop
+58b94 TslPl2Lo w
+58b96 - cop
+58b98 TslPl3Lo w
+58b9a - cop
+58b9c TslPl4Lo w
+58b9e - cop
+58ba0 - b
+58ba1 TslMod1 b
+58ba2 - cop
+58ba4 - b
+58ba5 TslMod2 b
+58ba6 - cop
+58ba8 TslCon0 b
+58ba9 - b
+58baa - cop
+58bae TslSinCos bin data/tables/sincos_1024x2w.bin | sin,cos.. 256 = 1.0
+# type, planes, 15 colours, number of points-1, points x,y,z
+59bae TslObj w
+59bb2 - w 8
+59bd0 - w
+59bd2 TslPts sw 3
+59cf2 TslCamera sw 2 | the camera looks at this point
+59cf6 TslCameraZ sw
+# number of polygons-1, then flags (bit 13/14 = visible side, bit 4-12 =
+# corners-1, bit 0-3 = colour) and the corners, first one also at the end.
+59cf8 TslPoly w
+59cfa - w
+59cfc - p 5
+59d10 - w
+59d12 - p 5
+59d26 - w
+59d28 - p 5
+59d3c - w
+59d3e - p 5
+59d52 - w
+59d54 - p 5
+59d68 - w
+59d6a - p 5
+59d7e - w
+59d80 - p 6
+59d9c - w
+59d9e - p 6
+59dba - w
+59dbc - p 5
+59dd0 - w
+59dd2 - p 5
+59de6 - w
+59de8 - p 5
+59dfc - w
+59dfe - p 5
+59e12 - w
+59e14 - p 5
+59e28 - w
+59e2a - p 5
+59e3e - w
+59e40 - p 5
+59e54 - w
+59e56 - p 5
+59e6a - w
+59e6c - p 6
+59ec8 - w
+59eca - p 6
+word 59d00 TslPoints+1*4
+word 59d04 TslPoints+21*4
+word 59d08 TslPoints+20*4
+word 59d12 TslPoints+10*4
+word 59d16 TslPoints+11*4
+word 59d1a TslPoints+31*4
+word 59d1e TslPoints+30*4
+word 59d22 TslPoints+10*4
+word 59d28 TslPoints+2*4
+word 59d2c TslPoints+3*4
+word 59d30 TslPoints+23*4
+word 59d34 TslPoints+22*4
+word 59d38 TslPoints+2*4
+word 59d3e TslPoints+12*4
+word 59d42 TslPoints+13*4
+word 59d46 TslPoints+33*4
+word 59d4a TslPoints+32*4
+word 59d4e TslPoints+12*4
+word 59d54 TslPoints+4*4
+word 59d58 TslPoints+5*4
+word 59d5c TslPoints+25*4
+word 59d60 TslPoints+24*4
+word 59d64 TslPoints+4*4
+word 59d6a TslPoints+14*4
+word 59d6e TslPoints+15*4
+word 59d72 TslPoints+35*4
+word 59d76 TslPoints+34*4
+word 59d7a TslPoints+14*4
+word 59d80 TslPoints+45*4
+word 59d84 TslPoints+26*4
+word 59d88 TslPoints+6*4
+word 59d8c TslPoints+41*4
+word 59d90 TslPoints+7*4
+word 59d94 TslPoints+27*4
+word 59d98 TslPoints+45*4
+word 59d9e TslPoints+47*4
+word 59da2 TslPoints+36*4
+word 59da6 TslPoints+16*4
+word 59daa TslPoints+43*4
+word 59dae TslPoints+17*4
+word 59db2 TslPoints+37*4
+word 59db6 TslPoints+47*4
+word 59dbc TslPoints+8*4
+word 59dc0 TslPoints+9*4
+word 59dc4 TslPoints+29*4
+word 59dc8 TslPoints+28*4
+word 59dcc TslPoints+8*4
+word 59dd2 TslPoints+18*4
+word 59dd6 TslPoints+19*4
+word 59dda TslPoints+39*4
+word 59dde TslPoints+38*4
+word 59de2 TslPoints+18*4
+word 59de8 TslPoints+1*4
+word 59dec TslPoints+2*4
+word 59df0 TslPoints+22*4
+word 59df4 TslPoints+21*4
+word 59df8 TslPoints+1*4
+word 59dfe TslPoints+11*4
+word 59e02 TslPoints+12*4
+word 59e06 TslPoints+32*4
+word 59e0a TslPoints+31*4
+word 59e0e TslPoints+11*4
+word 59e14 TslPoints+6*4
+word 59e18 TslPoints+26*4
+word 59e1c TslPoints+25*4
+word 59e20 TslPoints+5*4
+word 59e24 TslPoints+6*4
+word 59e2a TslPoints+16*4
+word 59e2e TslPoints+36*4
+word 59e32 TslPoints+35*4
+word 59e36 TslPoints+15*4
+word 59e3a TslPoints+16*4
+word 59e40 TslPoints+7*4
+word 59e44 TslPoints+8*4
+word 59e48 TslPoints+28*4
+word 59e4c TslPoints+27*4
+word 59e50 TslPoints+7*4
+word 59e56 TslPoints+17*4
+word 59e5a TslPoints+18*4
+word 59e5e TslPoints+38*4
+word 59e62 TslPoints+37*4
+word 59e66 TslPoints+17*4
+word 59e70 TslPoints+1*4
+word 59e74 TslPoints+2*4
+word 59e78 TslPoints+3*4
+word 59e7c TslPoints+4*4
+word 59e80 TslPoints+5*4
+word 59e84 TslPoints+40*4
+word 59e88 TslPoints+41*4
+word 59e8c TslPoints+7*4
+word 59e90 TslPoints+8*4
+word 59e94 TslPoints+9*4
+word 59e98 TslPoints+10*4
+word 59e9c TslPoints+11*4
+word 59ea0 TslPoints+12*4
+word 59ea4 TslPoints+13*4
+word 59ea8 TslPoints+14*4
+word 59eac TslPoints+15*4
+word 59eb0 TslPoints+42*4
+word 59eb4 TslPoints+43*4
+word 59eb8 TslPoints+17*4
+word 59ebc TslPoints+18*4
+word 59ec0 TslPoints+19*4
+word 59eca TslPoints+20*4
+word 59ece TslPoints+21*4
+word 59ed2 TslPoints+22*4
+word 59ed6 TslPoints+23*4
+word 59eda TslPoints+24*4
+word 59ede TslPoints+25*4
+word 59ee2 TslPoints+44*4
+word 59ee6 TslPoints+45*4
+word 59eea TslPoints+27*4
+word 59eee TslPoints+28*4
+word 59ef2 TslPoints+29*4
+word 59ef6 TslPoints+30*4
+word 59efa TslPoints+31*4
+word 59efe TslPoints+32*4
+word 59f02 TslPoints+33*4
+word 59f06 TslPoints+34*4
+word 59f0a TslPoints+35*4
+word 59f0e TslPoints+46*4
+word 59f12 TslPoints+47*4
+word 59f16 TslPoints+37*4
+word 59f1a TslPoints+38*4
+word 59f1e TslPoints+39*4
+word 59f22 TslPoints+20*4

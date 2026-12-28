@@ -1,0 +1,274 @@
+# The rubber cube from the start of the demo. Assembled first and included in
+# src/main.s as a binary, because it runs at $40000.
+#
+# How the rubber works: the cube itself is a normal filled vector cube, a new
+# one every frame. But we keep the last 57 pictures ($1000 bytes each, from
+# $47000 to $80000) and the copper sets new bitplane pointers on EVERY line.
+# So each line can show another moment in time! Two sines decide how old
+# the picture is on each line: the cube bends like rubber when it turns, and
+# when it stands still it is a normal cube again.
+# The 3 colours are light sourced, so they must be just as old as the line.
+output src/cube.s
+title GLOBAL TRASH: the rubber cube
+include src/hardware.i
+
+equ CubeCopList 41b5a | copperlist, made at the start
+equ ColRing 42b5e | 3 colours for each of the 57 pictures
+equ ColRingEnd 42cb4
+equ Mul96Neg 42cb4 | y*96 from line -64
+equ Mul96 42d34
+equ LineBuf1 4391e
+equ LineBuf2 43b1e | end of the second list, and how old each line is
+equ Points2D 42db4 | x,y on the screen
+equ EdgeList 435ba | pointers to the colours of the edges
+equ Edges 4361e | 2 pointers and the colour
+equ WorkScr 44000 | the cube is made here, 2 planes
+equ WorkScrEnd 46fde | last word of the 128x128 we need
+equ Ring 47000 | 57 pictures, 128x128x2
+equ RingEnd 80000
+const RINGSIZE RingEnd-Ring
+
+file 40000 src/cube/main.s | start and main loop
+40000 CubePart code
+40006 ; 128 lines
+4000a ; first line $6c
+40012 ; both bitplanes..
+4002a ; ..and 3 colours on every line
+4004c ; black, all 57
+4005e ; make the second half of the sine..
+4006e ; ..(the table in the file is complete already)
+40088 ; y*96
+4009e ; clear the work screen
+400b2 ; go
+400ca PlaneTab w | the same table as in tsl.s, but only for 2 planes
+400ce - p
+word 400ce Mul96
+# Find the edges of the object. Two polygons share an edge, so it must be
+# drawn only once: look if we have it already. The colours of the polygons are
+# exclusive ored into the edge, and an edge between two sides with
+# the same colour disappears.
+400d2 CubeInit code
+400dc ; number of planes
+4011c ; lists
+40128 CubeInit2 code
+40128 ; corners
+40132 ; next edge
+40136 ; smallest pointer first
+4013e ; have we got it?
+40156 ; no: new edge
+4015c ; +1: low byte of the colour word
+40162 ; yes
+40174 ; end of list
+4017a CubeLoop code
+4017a ; wait for line $12c
+40188 ; copy the last cube to the ring, and fill it
+4018c ; make copperlist
+40190 ; the two sines
+40194 ; next picture in the ring
+40198 ; rotate
+4019c ; hidden surfaces
+401a0 ; colour of the edges
+401a4 ; clip
+smc 401aa CubeSpdX
+smc 401b2 CubeSpdY
+smc 401ba CubeSpdZ
+smc 401c2 CubeSpdDist
+401e0 ; remove old lines
+401e4 ; draw new
+401e8 ; light
+401ec ; next movement?
+401fa CubeTimer w
+401fc CubeReady w
+401fe CubeMove code
+4020e ; end: tell the main loop
+40254 CubeMovePtr p
+# speed x,y,z, distance, speed of the 2 sines, frames
+40258 CubeMoves sw 7
+402ba - w
+402bc SinePos1 w
+402be SinePos2 w
+402c0 NextPicture code
+402cc ; round and round
+40300 ColPtr l
+word 40300 ColRing
+
+file 40304 src/cube/light.s | light sourcing
+# Three sides are enough: a cube has 3 pairs of sides, and we see only one from
+# each pair. z of the normal is the light. It is also used to choose
+# the palette for the front or the back side.
+40304 CubeLight code
+40304 ; same angles as the cube
+smc 40336 LightX
+4032e ; rotate the normal around x..
+4034c ; ..and y
+smc 40350 LightY
+40364 ; front or back?
+40370 ; 0-15
+40376 ; the palettes are read backwards from the end
+40384 LightOld w | not used
+# normal x,y,z, palette for the front and for the back side. All pointers are
+# to the last colour.
+4038a CubeNormals sw 3
+40390 - p 2
+40398 - sw 3
+4039e - p 2
+403a6 - sw 3
+403ac - p 2
+403b4 CubePal1 w 8 | pink
+403d2 CubePal2 w 8 | purple
+403f0 CubePal3 w 8 | light blue
+4040e CubePal4 w 8 | green
+4042c CubePal5 w 8 | cyan
+4044a CubePal6 w 8 | yellow
+
+file 40468 src/cube/lines.s | hidden surfaces, clip and lines
+# z of the cross product tells which side we see.
+40468 CubeHidden code
+40470 CubeHidden2 code
+40472 ; 3 corners
+4048a ; 2 vectors
+40492 ; cross
+4049a ; visible from behind?
+404a2 ; bit 15 = draw it
+404a8 ; next polygon
+404ba CubeFront code
+404ba ; visible from the front?
+# Clip the edges and store blitter values for them. The buffers are double:
+# the old list is needed to remove the lines from the work screen.
+404da CubeClip code
+404da ; swap
+4050c CubeNextEdge code
+40510 ; end of list?
+4051a ; no colour = don't draw
+4051e ; clear the colour for the next frame
+4052a ; left
+40562 ; top
+405aa ; bottom
+405f2 ; right: from 16 colour..
+405fe ; the part outside becomes a line in the border, or the fill leaks
+4065a CubeDoLine code
+4065c CubeLineEnd code
+40660 CubeRight code
+4066a CubeClipEnd code
+40672 CubeNoLine code
+40674 CubeLine code
+40674 ; horizontal: not for fill
+4067e ; one line shorter
+40680 ; find octant
+406a6 ; shift and minterm: exclusive or
+406b4 ; address
+406ca ; octant -> bltcon1, with the one dot per line bit
+406e4 ; store
+406ea CubeErase code
+406f8 CubeDraw code
+40704 CubeBlit code
+40732 CubeNextBlit code
+40736 ; plane 1
+40764 ; plane 2
+40798 ; planes 3 and 4 are never used here
+40800 CubeBlitEnd code
+40808 CubeSkipPoly code
+# All edges of a visible polygon get its colour, with exclusive or.
+4081c CubeColour code
+4082c CubeColour2 code
+4082e ; bit 15 set?
+
+file 40858 src/cube/rubber.s | copy, rotate and the copperlist
+# Copy and fill in the same blit, from the last word and backwards.
+40858 CubeCopy code
+4085e ; to the picture in the ring
+40872 ; D=A, exclusive fill, descending
+40896 ; 256 lines, 8 words
+4089e CubeRotate code
+408b2 ; around x
+smc 408ba CubeAngX
+408d0 ; around y
+smc 408d4 CubeAngY
+408ea ; around z
+smc 408ee CubeAngZ
+40900 ; perspective
+smc 40908 CubeDist
+4090e ; middle of the screen
+4091c CubeOctants b 8
+40924 CubePoints l
+40928 CubePolys l
+4092c CubeNew l | end of the lists, they grow downwards
+40930 CubeNew2 l
+40934 CubeOld l
+40938 CubeOld2 l
+4093c RingPtr l | newest picture
+40940 CubeModulo w
+40942 CubePlanes w
+40944 CubeMulPtr l
+40948 CubeObject l
+word 4092c LineBuf1
+word 40930 LineBuf2
+word 40934 LineBuf1
+word 40938 LineBuf2
+word 4093c Ring
+# This makes the rubber. For all 128 lines: find the old picture and
+# the colours it had.
+4094c CubeCopper code
+4096a ; n pictures old..
+40974 ; ..is n*$1000 bytes
+4097a ; end of the ring?
+40988 ; pointers for 2 planes
+4099c ; n*6 for the colours
+409b2 ; the 3 colours
+409be ; next line
+# How old is each line? sine + sine, 1 to 57 pictures.
+409cc CubeSine code
+smc 409ce SineSpd1
+smc 409d6 SineSpd2
+409f4 ; next line
+40a04 ; add the two
+40a0e ; only positive
+40a12 ; 0-56
+40a20 ; now there is something to show: 2 bitplanes on
+40a2a CubeSinCos bin data/tables/sincos_1024x2w.bin | sin,cos.. 256 = 1.0
+file 41a2a src/cube/data.s | object and copperlist
+# number of points-1, points x,y,z
+41a2a CubeObj w
+41a2c CubePts sw 3
+# number of polygons-1, then flags (bit 13/14 = visible side, bit 4-12 =
+# corners-1, bit 0-3 = colour) and the corners, first one also at the end
+41a5c CubePoly w
+41a5e - w
+41a60 - p 5
+41a74 - w
+41a76 - p 5
+41a8a - w
+41a8c - p 5
+41aa0 - w
+41aa2 - p 5
+41ab6 - w
+41ab8 - p 5
+41acc - w
+41ace - p 5
+41ae2 CubeCop cop
+41b56 - w
+41b58 CubeCon0 w | $2200 when the first picture is ready
+word 41a64 Points2D+1*4
+word 41a68 Points2D+3*4
+word 41a6c Points2D+2*4
+word 41a76 Points2D+4*4
+word 41a7a Points2D+5*4
+word 41a7e Points2D+7*4
+word 41a82 Points2D+6*4
+word 41a86 Points2D+4*4
+word 41a90 Points2D+1*4
+word 41a94 Points2D+5*4
+word 41a98 Points2D+4*4
+word 41aa2 Points2D+2*4
+word 41aa6 Points2D+3*4
+word 41aaa Points2D+7*4
+word 41aae Points2D+6*4
+word 41ab2 Points2D+2*4
+word 41abc Points2D+2*4
+word 41ac0 Points2D+6*4
+word 41ac4 Points2D+4*4
+word 41ace Points2D+1*4
+word 41ad2 Points2D+3*4
+word 41ad6 Points2D+7*4
+word 41ada Points2D+5*4
+word 41ade Points2D+1*4

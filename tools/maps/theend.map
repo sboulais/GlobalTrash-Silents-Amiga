@@ -1,0 +1,503 @@
+# The end. Loaded from cylinder 51-71 to $3c000 and started there. It moves
+# itself down to $20000 and needs nothing from the main program any more:
+#  1. the text "and finally..." while the pictures are unpacked
+#  2. raytraced balls: 9 pictures with 320x149 dots and 32 colours, 25 frames a
+#     second, 143 kb packed -> 290 kb
+#  3. credits, 200 stars and a new song
+#  4. jmp $8 = reset
+output src/theend.s
+title GLOBAL TRASH: the end
+include src/hardware.i
+
+equ Vec_Reset 8
+equ Vec_Level3 6c
+equ StarBuf1 186d6 | list of all dots we have plotted
+equ StarBuf1End 189f6
+equ StarBuf2 189fa
+equ StarPoints 18d1e | 200 stars, x,y,z.w
+equ StarY 191ce | y*126, and 0 = outside the screen
+equ StarYMid 193de
+equ StarZ 195ce | 1/z
+equ StarClr 60000
+equ StarScr1 60000 | 336x256x3
+equ StarScr2 68000
+equ PackBits 28000 | only for the packer
+equ PackBytes 30d70
+equ PackSrc 39000 | 32 colours, 2 still pictures and the animation
+const mt_track 28
+const ac_len 4 | audio channel registers
+const ac_per 6
+const ac_vol 8
+const n_cmd 2 | note and command from the pattern
+const n_cmdlo 3
+const n_start 4
+const n_length 8
+const n_loopstart $a
+const n_replen $e
+const n_period $10
+const n_volume $13
+const n_toneportdir $14
+const n_toneportspd $15
+const n_wantedper $16
+const n_vibcmd $18
+const n_vibpos $19
+const n_dmabit $1a
+fields 21834 21c92 a5 4=ac_len 6=ac_per 8=ac_vol
+fields 218b0 21c92 a4 2=n_cmd 3=n_cmdlo 4=n_start 8=n_length a=n_loopstart e=n_replen 10=n_period 12=n_volume-1 13=n_volume 14=n_toneportdir 15=n_toneportspd 16=n_wantedper 18=n_vibcmd 19=n_vibpos 1a=n_dmabit
+fields 21792 217cc a4 a=n_loopstart e=n_replen 26=n_loopstart+mt_track 2a=n_replen+mt_track 42=n_loopstart+2*mt_track 46=n_replen+2*mt_track 5e=n_loopstart+3*mt_track 62=n_replen+3*mt_track
+fields 21792 217d0 a3 a0=AUD0LCH a4=AUD0LEN b0=AUD1LCH b4=AUD1LEN c0=AUD2LCH c4=AUD2LEN d0=AUD3LCH d4=AUD3LEN
+fields 21642 216cc a0 a8=AUD0VOL b8=AUD1VOL c8=AUD2VOL d8=AUD3VOL
+equ TextScr 70000 | 320x256x2
+equ TextScr2 70f00 | first text line
+equ UnpEnd 7fb80
+equ Anim 3e3d8 | first of the 9 pictures
+const ANIMPL 40*149 | one bitplane
+const ANIMPIC ANIMPL*5
+const LISTEND -1
+
+file 20000 src/theend/main.s | start and "and finally..."
+20000 TheEnd code
+20000 ; all interrupts off
+2000a ; and dma
+2001a ; pc relative: we are at $3c000 now
+20024 ; move the first part..
+20032 ; ..and continue in the copy, because this code..
+20038 EndCopy code
+20038 ; ..is overwritten by the rest (source and destination overlap)
+2003e ; clear the registers
+2004c ; new song
+20062 ; line 312
+20080 ; text in
+20084 ; unpack the pictures
+20088 ; text out
+2008c ; now the balls
+200a6 ; credits, until the song is faded out
+200aa ; reset
+200b0 WaitFrame code
+200be ; one more wait, or a fast routine sees the same line two times
+200c8 FinTextIn code
+200c8 ; 17 steps
+200d6 ; 3 colours
+200f6 FinTextOut code
+2011e FinCop cop
+20188 FinCols w
+2018a - cop
+201a8 FinPal w 3
+201ae FinGfx bin data/gfx/andfinally_320x14x2.raw
+# Nobody uses this one. It clears everything but the vertical blank.
+2060e IrqOther code
+20620 - w | not used
+20624 IrqEnd code
+2062c ; music
+20640 EndRegs zero | cleared registers
+
+file 2068e src/theend/balls.s | raytraced balls
+2068e Balls code
+2068e ; 801 frames
+20692 ; line $fc: after the pictures
+2069a ; fade colours in the one frame..
+2069c ; ..and next picture in the other
+206a0 ; 32 frames left: fade out
+206b4 BallsFade code
+206d0 ; to black
+206de BallsRts code
+206e0 BallsFadeIn code
+20700 BallsOut b
+20701 BallsToggle b
+# d0 = colour now, d1 = the colour we want. One step for r, g and b.
+20702 FadeColour code
+2070a ; red
+2071c ; green
+20736 ; blue
+20756 BallsNo code
+20758 BallsNext code
+20758 ; every second frame
+20760 ; next picture
+2076a ; the last one?
+20780 ; 5 bitplanes
+207ee AnimPtr l
+word 207ee Anim
+# The screen has 3 parts. Only the middle with the balls is animated, the
+# top and the bottom are one picture. That saves 8*107 lines*5 planes!
+207f2 BallCop cop
+20860 BallCols w
+20862 - cop
+20910 AnimPl1Hi w
+20912 - cop
+20914 AnimPl1Lo w
+20916 - cop
+20918 AnimPl2Hi w
+2091a - cop
+2091c AnimPl2Lo w
+2091e - cop
+20920 AnimPl3Hi w
+20922 - cop
+20924 AnimPl3Lo w
+20926 - cop
+20928 AnimPl4Hi w
+2092a - cop
+2092c AnimPl4Lo w
+2092e - cop
+20930 AnimPl5Hi w
+20932 - cop
+20934 AnimPl5Lo w
+20936 - cop
+20966 BallPal w 8
+entry 209a6
+entry 216cc
+entry 2060e
+# This is the packer! It was called once by hand, when the pictures were in the
+# memory, and then the result was saved. Nobody calls it now.
+# $39000-$7fb80 -> the bits to $28000 and the bytes to $30d70.
+209a6 PackAnim code
+209c4 ; bit 0-7
+209d0 ; next byte with bits
+209d6 ; not zero: save it, bit = 1
+209dc ; zero: bit = 0
+
+# One bit for each byte: 0 = the byte is zero, 1 = take the next byte. Unpack
+# backwards to the end of the memory, on top of the packed data. We never write
+# over anything we still need.
+209e2 UnpackAnim code
+209e2 ; end of memory
+209e8 ; packed bytes
+209ee ; the bits
+20a54 ; next 8 bytes
+
+file 20a60 src/theend/credits.s | credits and stars
+20a60 Credits code
+20a66 CredInit code
+20a66 ; both star lists are empty
+20a7a ; 1/z
+20a9a ; random stars
+20a9e ; clear the screen
+20aae ; y*126. Outside the screen it is 0..
+20ac2 ; 257 lines
+20ad0 ; ..at the bottom it is one line under the screen. These 136 words
+20ad4 ; are too many, they run into the first 17 words of StarZ
+20ae0 IrqCredits code
+20aec ; everything is made here in the interrupt
+20af2 ; music
+20af6 ; swap screens
+20afa ; fade in one text line
+20afe ; remove old stars
+20b02 ; new stars
+20b14 CredFlag b
+20b15 - b
+20b16 CredMain code
+20b34 CredPage code
+20b34 ; a page stays for 700 frames
+20b3c ; wait 50 frames before the first line
+20b4c ; first line - 1
+20b56 ; write the text
+20b5a CredWait code
+20b70 ; right button is not pressed? then fade out
+20b72 ; 3 pages
+20b7a ; wait 100 frames
+20b96 ; now the stars, every second frame
+20bca ; and the song: 64 steps, 3 frames each
+20bee CredOut code
+20bee ; right mouse button: wait
+20c02 ; 16 steps, 2 frames each
+20c26 ; 20 lines, 3 colours
+20c46 ; bplcon2: stars in front again
+20c5e StarToggle w
+20c60 PageTime w
+20c62 StarSteps b
+20c63 TextSteps b
+# Random numbers: 8 words, each one is changed by the next.
+# BUG: this makes 384 words = 128 stars, but we use 200 = 600 words. The last
+# 72 stars are whatever was in the memory, and that looks fine too.
+20c64 StarRandom code
+20cd6 Seeds w 8
+
+# 200 stars in 3d. No rotation: x,y,z are bytes, so when we add the movement
+# they come back on the other side by themselves. The movement is
+# written into the 3 addi.b.
+# The screen has 3 bitplanes. With 1 to 3 bits in different planes we get 7
+# colours: the nearer the brighter.
+20ce6 Stars code
+20cf4 ; x = sine + sine
+20d18 ; y
+20d3e ; z
+20d64 ; go
+20d70 ; hidden screen
+20d76 ; 336 dots wide, 320 to see: 20 bytes to the middle
+20d8e StarLoop code
+smc 20d94 StarAddX
+smc 20d98 StarAddY
+smc 20d9c StarAddZ
+20da4 ; z*32 is the offset in the 1/z table
+20da6 ; perspective
+20db4 ; y*2
+20db8 ; clip with the table: 0 = outside
+20dca ; bit number
+20dce ; which planes?
+20dec StarNext code
+20dec ; remember it for StarClear
+20dfa StarMid code
+20e06 StarNear code
+20e16 StarNear2 code
+20e1c - code
+20e1e StarClear code
+20e24 ; end of list?
+20e30 ; clear the byte in all 3 planes
+20e3c ; swap lists
+20e54 StarAngles w 6
+20e60 StarList p
+20e64 StarList2 p
+word 20e60 StarBuf1
+word 20e64 StarBuf2
+20e68 StarSwap code
+20e7e ; first line under the text screen: one line down
+20ebe StarScr l
+20ec2 StarScrB l
+word 20ebe StarScr1
+word 20ec2 StarScr2
+
+file 20ec6 src/theend/text.s | the text
+# 20 lines, 8x8 letters. The first byte is the x position.
+20ec6 WritePage code
+20ec6 ; clear
+20eee ; 20 lines
+20efa ; x
+20f04 ; which letter? 0 = space
+20f0a ; 8 lines, 2 planes
+20f30 TextPtr p
+20f34 CredText txt
+20f4f - txt
+20f66 - txt
+20f68 - txt
+20f6a - txt
+20f72 - txt
+20f7b - txt
+20f85 - txt
+20f93 - txt
+20f9a - txt
+20fa6 - txt
+20fc5 - txt
+20fcd - txt
+20fcf - txt
+20fd9 - txt
+20fe3 - txt
+20fed - txt
+20fff - txt
+21016 - txt
+21018 - txt
+2101a CredText2 txt
+2101c - txt
+2101e - txt
+21020 - txt
+21022 - txt
+21038 - txt
+2103a - txt
+2104e - txt
+21058 - txt
+2106a - txt
+21079 - txt
+21085 - txt
+2108d - txt
+210a1 - txt
+210ac - txt
+210ae - txt
+210d3 - txt
+210f6 - txt
+210f8 - txt
+210fa - txt
+210fc CredText3 txt
+2111e - txt
+21120 - txt
+21144 - txt
+21146 - txt
+2116c - txt
+2116e - txt
+21192 - txt
+21194 - txt
+211bb - txt
+211bd - txt
+211e5 - txt
+211e7 - txt
+21203 - txt
+21210 - txt
+21220 - txt
+2122d - txt
+21236 - txt
+21238 - txt
+2123a - txt
+# which palette for the 20 lines on each page
+21260 TextCols b 20
+2129c PagesLeft w
+# 8 palettes, 3 colours
+2129e TextPals w 3
+212ce CharTab b 16 | ascii to letter
+2134e FadeLinePtr p
+21352 TextColPtr p
+21356 TextPalPtr p
+2135a FadeCount w
+2135c FadeWait w
+2135e PagePause code
+# One line after the other: 15 frames of fading and then the next.
+21366 FadeLines code
+21366 ; right mouse button: stop the clock
+21382 ; all lines ready?
+2138e ; next line?
+2139e ; 20 bytes in the copperlist
+213ba ; find the palette
+213dc ; 3 colours
+213fc ; bplcon2: text in front. A black line stays behind the stars
+21400 FadeLinesRts code
+
+file 21402 src/theend/credcop.s | copperlist
+# Dual playfield. The stars are 3 planes, the text 2.
+21402 CredCop cop
+
+21404 StarPl1Hi w
+21406 - cop
+21408 StarPl1Lo w
+2140a - cop
+2140c StarPl2Hi w
+2140e - cop
+21410 StarPl2Lo w
+21412 - cop
+21414 StarPl3Hi w
+21416 - cop
+21418 StarPl3Lo w
+2141a - cop
+21484 StarCols w
+21486 - cop
+214a0 LineCops0 cop
+214b4 LineCops w | colour 9,10,11 and bplcon2 for 20 lines
+214b6 - cop
+
+# The same replay as in the intro, but one bug is repaired and
+# mt_master is 64 for full volume.
+file 21642 src/theend/replay.s | noisetracker replay
+21642 mt_init code
+2164c ; song positions
+21650 ; find the highest pattern number
+21668 ; samples come after the last pattern
+21676 ; no noise from empty samples
+21682 ; next instrument
+2168c ; led off
+21694 ; default speed
+216cc mt_end code
+216ee mt_music code
+216f8 ; count ticks
+21706 ; not a new line yet
+2170a ; new line
+2173c ; channel 1
+2174c ; channel 2
+2175c ; channel 3
+2176c ; channel 4
+2177a ; any new samples?
+21780 ; wait for the dma to stop
+21788 ; start all together
+2178e ; wait again before we set the loops
+21792 ; set the repeat part
+217cc ; next line
+217d4 ; 64 lines*16 bytes
+217de mt_nextpos code
+217fc ; end of song?
+21802 ; yes, restart position
+2180a mt_exit code
+21818 mt_dmawait code
+21834 mt_checkfx code
+21870 mt_instroffs w 8 | instrument number*30
+218b0 mt_playvoice code
+218b0 ; get the note
+218ba ; instrument number, low nibble
+218bc ; and high nibble
+218c6 ; pointers - 4, there is no instrument 0
+218d4 ; offset to the sample info
+218e6 ; repeat offset
+218ec ; no loop
+21908 mt_noloop code
+21912 mt_loadregs code
+2191e ; fade it
+2192a mt_setregs code
+2192c ; period?
+21934 ; empty sample?
+21948 ; tone portamento + volslide
+2194e ; tone portamento
+21954 mt_setperiod code
+2195e ; stop the dma
+21966 ; restart the vibrato
+2196a ; sample start
+2196e ; length
+21974 ; period
+2197e ; dma bits to start
+21988 mt_nosample code
+21994 mt_setport code
+219ae ; go up
+219b8 mt_clrport code
+219be mt_toneport code
+219cc mt_toneslide code
+219f6 mt_setper code
+219fc mt_portrts code
+219fe mt_portup code
+21a1e mt_sin b 8 | half a sine
+21a3e mt_vibrato code
+21a48 mt_vibra2 code
+21a88 mt_arplist b 8 | tick modulo 3, no divu here
+21aa8 mt_arpeggio code
+21ad8 ; find the note we are playing
+21adc ; 36 notes+1
+21aee ; take the one x halfnotes above
+21af6 mt_pernop code
+21afe mt_checkcom code
+21b10 ; 0 arpeggio
+21b18 ; 1 slide up
+21b1e ; 2 slide down
+21b24 ; 3 tone portamento
+21b2c ; 4 vibrato
+21b34 ; 5 portamento + volslide
+21b3a ; 6 vibrato + volslide
+21b46 ; a volslide
+21b4a mt_portaup code
+21b5e ; b-3 is the highest
+21b6c mt_portadown code
+21b80 ; c-1 is the lowest
+21b8e mt_vibvol code
+21b94 mt_portvol code
+21b98 mt_volslide code
+21bc8 mt_voldown code
+21bee mt_checkcom2 code
+21bfa ; e led
+21c00 ; d pattern break
+21c06 ; b song jump
+21c0c ; c set volume
+21c12 ; f set speed
+21c16 mt_filter code
+21c30 mt_patbreak code
+21c3a mt_songjmp code
+21c50 mt_setvol code
+21c58 ; 64 is max
+21c76 mt_setspeed code
+21c88 ; speed 0 would stop the song
+21c92 mt_periods w 12 | c-1 to b-3
+21cdc mt_speed b
+21cdd mt_counter b
+21cde mt_pattpos w
+21ce0 mt_songpos b
+21ce1 mt_break b
+21ce2 mt_dmacon w
+21ce4 mt_samplestarts zero | 31 pointers
+21d60 mt_voice1 w 7
+21d7c mt_voice2 w 7
+21d98 mt_voice3 w 7
+21db4 mt_voice4 w 7
+21dd0 mt_master w | 64 = full volume
+21c64 ; the real volume is saved first. In the intro this was wrong!
+word 20ee4 CredFont-1
+21dd2 CredFont bin data/gfx/credfont_320x8x2.raw | a-z, 0-9 and 4 more
+22052 Sine bin data/tables/sine_2048w.bin
+
+file 23052 src/theend/data.s | song and pictures
+23052 mt_data bin data/music/mod.a.hiscore
+2edf4 - zero
+2edfc AnimBits bin data/anim/balls_bits.bin | 1 bit for each byte
+37b6c AnimData bin data/anim/balls_bytes.bin | all bytes that are not zero
+# The file is longer than it must be. This was in the memory: text from the main
+# program, "the memory is now empty, so we have to load"...
+5966e EndLeftover bin data/leftovers/theend_tail.bin
+

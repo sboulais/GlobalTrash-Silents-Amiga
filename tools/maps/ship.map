@@ -1,0 +1,14 @@
+# The raytraced spaceship. Loaded from cylinder 44-50 to $40400 while the dots
+# are running. There is no code in here, src/main/ship.s unpacks it.
+#
+# 36 pictures, 192x60 dots, 4 bitplanes: 5760 bytes each, 207360 bytes. But most
+# of the screen is empty, so it is only 70 kb packed.
+output src/ship.s
+title GLOBAL TRASH: the raytraced spaceship
+
+file 40400 src/ship/data.s | animation
+# 180 bytes for each picture: one bit for 8 dots. 0 = all planes are empty
+40400 ShipMasks bin data/anim/ship_masks.bin
+# 1 = 4 bytes, one for each plane
+41d50 ShipData bin data/anim/ship_bytes.bin
+5190c ShipEnd zero | rest of the 7 cylinders

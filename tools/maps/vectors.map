@@ -1,0 +1,1227 @@
+# Loaded from cylinder 35-37 to $38000 and called two times by the main program.
+# Each time it runs one scene from the scripts in VecScripts:
+#   scene 1: a floppy disk (look at the shutter!), a plane with hot engines and
+#            a tube that changes its shape
+#   scene 2: the big spaceship with blinking lights, "the last object from our
+#            vector routine"
+#
+# What it can do:
+#  - filled polygons, hidden surfaces, 7 colours
+#  - lines and circles in the same object. A circle is a polygon with 16
+#    points, made from the angles of its own axis
+#  - surfaces are sorted (bubble sort) by the z of their middle point
+#  - every group of polygons is drawn on its own work screen, filled by the
+#    blitter and copied to the screen with a mask
+#  - lines on the work screen are stored and drawn once more to remove them:
+#    much faster than clearing
+output src/vectors.s
+title GLOBAL TRASH: vector engine
+include src/hardware.i
+
+equ WorkScr 60000 | 3 planes, outlines
+equ FillScr 68000 | 3 planes filled + 1 for the mask
+equ FillMask 6d5b6
+equ ClrScr 70000 | screens: $70000 and $78000, 3 planes
+const PLANE 46*159 | bytes in one plane
+expr 38000 Vectors
+
+file 38000 src/vectors/main.s | main loop and scenes
+38000 Vectors code | a0 = where to put our interrupt routine
+38006 ; first scene starts at once
+3800e ; lists of stored lines
+38022 ; clear work screen
+38032 ; y*46
+38048 ; clear the registers
+38058 ; go
+38066 NewObject code
+38066 ; clear screen
+3807e ; written by the scene
+smc 38080 ObjPtr
+38084 ; the interrupt wants to know which object it is
+3808a ; 7 colours
+380a2 ; number of the first circle point
+380a6 ; surface list
+380b4 ; the points of the circles are put after the others
+380bc ; number of surfaces
+# Look for circles and make polygons of them. The polygon gets 16 pointers to
+# 16 new points, and the surface list is changed to use it.
+380be ObjSurface code
+380c0 ; what is it?
+380c4 ; 2 = circle
+380cc ; use the new polygon instead
+380d2 ; 16 corners, always visible
+380e0 ; 16 pointers
+380e8 ; and the first once more
+380f8 ; tilt
+38110 VecCircle code
+38110 ; next angle
+3811a ; + 90 degrees
+3812c ; * radius
+38148 ; rotate with the tilt
+38156 ; + centre
+3816e VecNextSurf code
+# One frame: wait for the interrupt, then rotate, erase, draw.
+38176 VecLoop code
+38176 ; new frame?
+3817e ; angles into the code
+3819c ; position into the code
+381d2 ; fade..
+381da ; colours of the tube
+381de ; shutter of the disk
+381e2 ; swap screens
+381e6 ; clear
+381ea ; draw all
+3820a VecNewObj code
+38216 VecEnd code | keep the place for the next call
+3821e VecTime code
+3821e ; time for the next line in the scene?
+3823a ; get command
+38240 ; 2 = fade screen out
+38248 ; 3 = fade the blinking colours
+38250 ; 1 = new speeds, 0 = new object
+38256 ; object
+3825c ; position x,y,z
+3826e ; angles
+38280 ; speeds are written into the interrupt
+38292 ; movement
+382a4 ; middle of the rotation
+382b6 ; how many frames
+# Only for the floppy disk: wait, then push the metal shutter open and let it
+# jump back. Points 0-25 are the shutter.
+382c6 ObjShutter code
+382da ; wait 100 frames first
+382f0 ; far enough?
+38306 ; a line follows
+38326 ShutterBack code
+38362 ShutterRts code
+# Only for the tube: run its colours through a list, one step each frame.
+38364 TubeColours code
+383b2 TubeColPtr p
+383b6 TubeCols w 8
+383ee ShutterWait code
+383f6 ShutterCnt w
+383f8 ShutterCnt2 w
+383fa VecSpeeds code
+38440 VecFadeOut code
+3845a VecFadeBlink code
+38474 ScenePtr p
+38478 FadeBlinkOn b
+38479 - b
+3847a VecTimer w
+3847c LastFrame w
+3847e DoFadeOut code
+38488 ; 7 colours
+384a4 DoFadeBlink code
+384ca - code
+384cc FadeColour code
+38520 FadeRts code
+38522 FadeOutOn w
+
+file 38524 src/vectors/draw.s | rotate, sort and draw
+38524 SwapScreens code
+3856a ClearScreen code
+38588 ; 3*159 lines x 23 words
+38590 DrawObject code
+385a0 DrawNext code
+385a4 ; 0 = polygons
+385aa ; 1 = lines
+385b2 DrawNext2 code
+# Bubble sort of the surfaces, farthest first. $8000 = don't sort this one:
+# it stays where it is in the list.
+385b8 SortSurfaces code
+385c6 ; swapped something?
+385ec ; swap z..
+385f0 ; ..and pointer
+38610 CentreX w
+38612 CentreY w
+38614 CentreZ w
+# Rotate the points of the object, and then the middle of all surfaces.
+38616 RotateObject code
+3862e ; rotate the centre first and
+38644 ; take it from the position
+3865a ; points
+smc 38662 PosX
+smc 38668 PosY
+smc 38670 PosZ
+38676 ; perspective
+3867e ; middle of the screen (y=0 is the middle line)
+3868c ; copy the surface list with the new z
+386ba RotatePoint code
+# d0,d1,d2 = x,y,z in, d0,d6,d5 = x,y,z out. 12 muls. Sine and cosine come
+# from the same movem.
+smc 386be AngleX
+smc 386d8 AngleY
+smc 386f0 AngleZ
+386c4 ; around x
+386de ; around y
+386f6 ; around z
+38702 ; ready for the perspective
+3870a DrawLines code
+3871c ; colour
+38722 ; 2 points
+3873e LineColour b
+3873f LineColour2 b
+# Clip and draw a line on all planes. The colour is made with 2 minterms:
+# $ca = set, and the same with $0a = clear.
+38740 Line code
+38748 ; left border
+38768 LineOut code
+3876a LineTop0 code
+38782 LineTop code
+38782 ; top
+387c8 ; bottom
+3880e ; right
+38854 ; find the octant
+3887c ; x and shift
+3888e ; y*46
+3889a ; screen we draw on
+388be ; first the common registers
+388f6 ; $ca -> $0a.. with the add into the high byte
+388fc ; clear..
+3890a ; ..or set in this plane
+3891e ; next plane
+38980 LineOctants b 8
+# A group of filled polygons.
+38988 DrawPolys code
+38998 ; which are visible
+3899c ; make line list
+389a0 ; find the size
+389a4 ; remove old lines
+389a8 ; draw new ones
+389b4 ; fill
+389b6 ; copy to the screen
+# Take the bigger area of the new and the old size and fill it with one
+# descending blit for each plane.
+389c2 FillPolys code
+389da ; compare with the last one
+38a22 ; make bltsize
+38a48 ; modulo
+38a66 ; y*46
+38a70 ; not used
+38a82 ; copy with fill, descending
+38af0 ; mask = plane 1 or 2 or 3
+38b2a FillSave zero
+# Cookie cut the 3 planes to the screen.
+38b36 CopyPolys code
+38baa ; D=AB OR (NOT B)C
+38be0 CheckVisible code
+38be4 CheckNext code
+38be4 ; not visible
+38bec ; 3 corners
+38c02 ; z of the cross product
+38c12 ; bit 13: show it from behind
+38c1a ; bit 15 = draw it
+38c20 ; next polygon
+38c32 PolyFront code
+38c32 ; bit 14: show it from the front
+# Smallest and biggest x and y of the visible polygons.
+38c52 PolySize code
+38c60 SizePoly code
+38c70 SizePoint code
+38c98 SizeNextPoint code
+38c9c SizeNextPoly code
+38ca0 ; nothing visible at all?
+38caa ; keep the old size
+38cc6 ; clip
+38d50 PolyHidden code
+38d60 PolyNothing code
+38d6a PolyFirst code
+# Clip all lines and store blitter values for them. The list is used now (draw)
+# and 2 frames.. no, next time (erase).
+38d98 MakeLines code
+38da8 ; swap lists
+38dcc MakePoly code
+38dd4 ; 2 points
+38de2 ; clip and store
+38dec NextPoly code
+38dfc PolySkip code
+38e0a ClipLine code
+38e0a ; left
+38e42 ; top
+38e8a ; bottom
+38ed2 ; right: line in the border, else the fill goes wrong
+38f3e ClipStore code
+38f42 ClipOut code
+38f44 ClipRight code
+38f4e StoreNot code
+38f50 StoreLine code
+38f52 ; horizontal lines are not used for fill
+38f5a ; one line shorter at the top, move x with it
+38f7e ; octant
+38f96 ; shift
+38fa8 ; y*46
+38fd8 ; d7 = colour (planes)
+38fde FillOctants b 8
+38fe6 EraseLines code
+38ff4 DrawNewLines code
+39000 BlitLines code
+39000 ; exclusive or: the same routine draws and erases
+3902a BlitLine code
+3903e ; plane 1
+39058 ; plane 2
+39080 ; plane 3
+390a8 BlitLineEnd code
+
+file 390b0 src/vectors/data1.s | copperlist and interrupt
+390b0 ScrPtr l
+390b4 ScrPtr2 l
+390b8 - w | rts
+word 390b8 $4e75
+390ba VecCopOff cop
+390ce VecCop cop
+390e8 VecPl1Hi w
+390ea - cop
+390ec VecPl2Hi w
+390ee - cop
+390f0 VecPl3Hi w
+390f2 - cop
+390f4 VecPl1Lo w
+390f6 - cop
+390f8 VecPl2Lo w
+390fa - cop
+390fc VecPl3Lo w
+390fe - cop
+39100 VecCols w
+39102 - cop
+39114 VecCol6 w
+39116 - cop
+39118 VecCol7 w
+3911a - cop
+# Called from the interrupt in the main program. The speeds are constants in
+# the code, written by the scene. This is why nothing jerks when the drawing
+# takes 2 or 3 frames: the angles always run with 50 Hz.
+39142 VecIrq code
+smc 39154 SpeedAX
+smc 3915c SpeedAY
+smc 39164 SpeedAZ
+smc 3916c SpeedX
+smc 39176 SpeedY
+smc 39180 SpeedZ
+39188 ; the tube changes shape
+39196 ; both spaceships have blinking lights
+391b2 ; and the plane has hot engines
+391c0 - code
+391c2 BlinkToggle w
+391c4 BlinkLights code
+391f2 BlinkLight2 code
+39214 Light1Ptr p
+39218 Light2Ptr p
+3921c Light1Cols w 8
+3924a Light2Cols w 8
+3926c CycleColour code
+3928e CyclePtr p
+39292 CycleCols w 8
+# Morphing! This is a tube of 7 rings with 8 points. Every ring has a
+# radius and a z, and both move towards the next shape in 129 steps.
+392d4 MorphTube code
+392d4 ; rest between two shapes
+392e6 ; points in the object
+392f8 ; 7 rings
+39302 ; radius
+39310 ; z
+3931e ; 8 points
+39326 ; circle * radius
+3933c ; next step
+39350 ; ready: the new shape is now the old one
+39378 ; and get the next
+39398 MorphStep w
+3939a MorphWait w
+3939c ShapeNow sw 2 | radius,z for 7 rings
+393b8 ShapeNext sw 2
+393d4 ShapePtr p
+393d8 Shapes sw 14
+39466 RingPoints sw 2 | circle with 8 points
+
+39486 VecAngleX w
+39488 VecAngleY w
+3948a VecAngleZ w
+3948c VecPosX l
+39490 VecPosY l
+39494 VecPosZ l
+39498 SinCos bin data/tables/sincos_1024x2w.bin | sin,cos,sin,cos.. 256 = 1.0
+3a498 VecRegs zero | cleared registers
+3a4b6 VecFrame b
+3a4b7 - b
+3a4b8 VecObject l
+3a4bc - zero
+3a4ce NewList p
+3a4d2 NewListEnd p
+3a4d6 OldList p
+3a4da OldListEnd p
+3a4de - w
+3a4e0 NoPolys w
+3a4e2 GotFirst w
+3a4e4 PolyPtr l
+3a4e8 SizeX1 w
+3a4ea SizeY1 w
+3a4ec SizeX2 w
+3a4ee SizeY2 w
+3a4f0 OldX1 w
+3a4f2 OldY1 w
+3a4f4 OldX2 w
+3a4f6 OldY2 w
+3a4f8 PolyCnt w
+
+file 3a4fa src/vectors/scenes.s | the scenes
+# 0: new object
+#    object.l, position x,y,z.l, angles x,y,z.w,
+#    speed of the angles x,y,z.w, movement x,y,z.l, centre x,y,z.w, frames.w
+# 1: new speeds, from "speed of the angles" on
+# 2: fade screen out    3: fade blinking colours out    -1: end of scene
+
+3a4fa Scene1 w
+3a4fc - p
+3a500 - l 3
+3a50c - sw 3
+3a512 - sw 3
+3a518 - l 3
+3a524 - sw 3
+3a52a - w
+3a52c - w
+3a52e - sw 3
+3a534 - l 3
+3a540 - sw 3
+3a546 - w
+3a548 - w
+3a54a - sw 3
+3a550 - l 3
+3a55c - sw 3
+3a562 - w
+3a564 - w
+3a566 - sw 3
+3a56c - l 3
+3a578 - sw 3
+3a57e - w
+3a580 - w
+3a582 - p
+3a586 - l 3
+3a592 - sw 3
+3a598 - sw 3
+3a59e - l 3
+3a5aa - sw 3
+3a5b0 - w
+3a5b2 - w
+3a5b4 - sw 3
+3a5ba - l 3
+3a5c6 - sw 3
+3a5cc - w
+3a5ce - w
+3a5d0 - sw 3
+3a5d6 - l 3
+3a5e2 - sw 3
+3a5e8 - w
+3a5ea - w
+3a5ec - sw 3
+3a5f2 - l 3
+3a5fe - sw 3
+3a604 - w
+3a606 - w
+3a608 - sw 3
+3a60e - l 3
+3a61a - sw 3
+3a620 - w
+3a622 - w
+3a624 - sw 3
+3a62a - l 3
+3a636 - sw 3
+3a63c - w
+3a63e - w
+3a640 - sw 3
+3a646 - l 3
+3a652 - sw 3
+3a658 - w
+3a65a - w
+3a65c - sw 3
+3a662 - l 3
+3a66e - sw 3
+3a674 - w
+3a676 - sw
+3a678 - w
+3a67a - p
+3a67e - l 3
+3a68a - sw 3
+3a690 - sw 3
+3a696 - l 3
+3a6a2 - sw 3
+3a6a8 - w
+3a6aa - w
+3a6ac - sw 3
+3a6b2 - l 3
+3a6be - sw 3
+3a6c4 - w
+3a6c6 - w
+3a6c8 - sw 3
+3a6ce - l 3
+3a6da - sw 3
+3a6e0 - w
+3a6e2 - w
+3a6e4 - sw 3
+3a6ea - l 3
+3a6f6 - sw 3
+3a6fc - w
+3a6fe - w
+3a700 - sw 3
+3a706 - l 3
+3a712 - sw 3
+3a718 - w
+3a71a - w
+3a71c - sw 3
+3a722 - l 3
+3a72e - sw 3
+3a734 - w
+3a736 - w
+3a738 - p
+3a73c - l 3
+3a748 - sw 3
+3a74e - sw 3
+3a754 - l 3
+3a760 - sw 3
+3a766 - w
+3a768 - sw
+3a76a - sw
+3a76c Scene2 w
+3a76e - p
+3a772 - l 3
+3a77e - sw 3
+3a784 - sw 3
+3a78a - l 3
+3a796 - sw 3
+3a79c - w
+3a79e - w
+3a7a0 - sw 3
+3a7a6 - l 3
+3a7b2 - sw 3
+3a7b8 - w
+3a7ba - w
+3a7bc - sw 3
+3a7c2 - l 3
+3a7ce - sw 3
+3a7d4 - w
+3a7d6 - w
+3a7d8 - p
+3a7dc - l 3
+3a7e8 - sw 3
+3a7ee - sw 3
+3a7f4 - l 3
+3a800 - sw 3
+3a806 - w
+3a808 - w
+3a80a - sw 3
+3a810 - l 3
+3a81c - sw 3
+3a822 - w
+3a824 - w
+3a826 - p
+3a82a - l 3
+3a836 - sw 3
+3a83c - sw 3
+3a842 - l 3
+3a84e - sw 3
+3a854 - w
+3a856 - w
+3a858 - sw 3
+3a85e - l 3
+3a86a - sw 3
+3a870 - w
+3a872 - w
+3a874 - sw 3
+3a87a - l 3
+3a886 - sw 3
+3a88c - w
+3a88e - w
+3a890 - sw 3
+3a896 - l 3
+3a8a2 - sw 3
+3a8a8 - w
+3a8aa - w
+3a8ac - sw 3
+3a8b2 - l 3
+3a8be - sw 3
+3a8c4 - w
+3a8c6 - sw
+
+file 3a8c8 src/vectors/objects.s | the objects
+# Object: 7 colours, number of points without circles, surface list,
+#         number of points-1, points x,y,z
+# Surface list: number-1, then middle x,y,z.w and a pointer. x = $8000: the
+#         surface is not sorted
+# Surface: 0 = polygons: number-1, then flags.w and pointers to the points,
+#              the first point also at the end.
+#              flags: bit 13 visible from behind, 14 visible from the front,
+#              bit 4-12 number of points-1, bit 0-2 colour
+#          1 = lines: number-1, colour, pointers to 2 points
+#          2 = circle: colour, middle x,y,z, radius x,y, angles x,y,z
+3a8c8 ObjTube w 7 | the points are filled in by MorphTube
+3a8d6 - w
+3a8d8 - p
+3a8dc - w
+3a8de TubePoints sw 3
+3aa2e ObjTubeSurf w
+3aa30 - sw 3
+3aa36 - p
+3aa3a - sw 3
+3aa40 - p
+3aa44 - sw 3
+3aa4a - p
+3aa4e - sw 3
+3aa54 - p
+3aa58 - sw 3
+3aa5e - p
+3aa62 - sw 3
+3aa68 - p
+3aa6c Tube_1 w | 9 polygons
+3aa70 - w
+3aa72 - p 9
+3aa96 - w
+3aa98 - p 5
+3aaac - w
+3aaae - p 5
+3aac2 - w
+3aac4 - p 5
+3aad8 - w
+3aada - p 5
+3aaee - w
+3aaf0 - p 5
+3ab04 - w
+3ab06 - p 5
+3ab1a - w
+3ab1c - p 5
+3ab30 - w
+3ab32 - p 5
+3ab46 Tube_2 w | 8 polygons
+3ab4a - w
+3ab4c - p 5
+3ab60 - w
+3ab62 - p 5
+3ab76 - w
+3ab78 - p 5
+3ab8c - w
+3ab8e - p 5
+3aba2 - w
+3aba4 - p 5
+3abb8 - w
+3abba - p 5
+3abce - w
+3abd0 - p 5
+3abe4 - w
+3abe6 - p 5
+3abfa Tube_3 w | 8 polygons
+3abfe - w
+3ac00 - p 5
+3ac14 - w
+3ac16 - p 5
+3ac2a - w
+3ac2c - p 5
+3ac40 - w
+3ac42 - p 5
+3ac56 - w
+3ac58 - p 5
+3ac6c - w
+3ac6e - p 5
+3ac82 - w
+3ac84 - p 5
+3ac98 - w
+3ac9a - p 5
+3acae Tube_4 w | 8 polygons
+3acb2 - w
+3acb4 - p 5
+3acc8 - w
+3acca - p 5
+3acde - w
+3ace0 - p 5
+3acf4 - w
+3acf6 - p 5
+3ad0a - w
+3ad0c - p 5
+3ad20 - w
+3ad22 - p 5
+3ad36 - w
+3ad38 - p 5
+3ad4c - w
+3ad4e - p 5
+3ad62 Tube_5 w | 8 polygons
+3ad66 - w
+3ad68 - p 5
+3ad7c - w
+3ad7e - p 5
+3ad92 - w
+3ad94 - p 5
+3ada8 - w
+3adaa - p 5
+3adbe - w
+3adc0 - p 5
+3add4 - w
+3add6 - p 5
+3adea - w
+3adec - p 5
+3ae00 - w
+3ae02 - p 5
+3ae16 Tube_6 w | 9 polygons
+3ae1a - w
+3ae1c - p 5
+3ae30 - w
+3ae32 - p 5
+3ae46 - w
+3ae48 - p 5
+3ae5c - w
+3ae5e - p 5
+3ae72 - w
+3ae74 - p 5
+3ae88 - w
+3ae8a - p 5
+3ae9e - w
+3aea0 - p 5
+3aeb4 - w
+3aeb6 - p 5
+3aeca - w
+3aecc - p 9
+//end 3aef0
+3aef0 ObjDisk w 7
+3aefe - w
+3af00 - p
+3af04 - w
+3af06 ObjDiskPts sw 3
+3af68 ShutterPts sw 3
+3af9e ShutterZ sw 3
+3b046 ShutterZ2 sw 3
+3b04c ShutterZ3 sw 3
+3b0b6 ObjDiskSurf w
+3b0b8 - sw 3
+3b0be - p
+3b0c2 - sw 3
+3b0c8 - p
+3b0cc - sw 3
+3b0d2 - p
+3b0d6 Disk_1 w | 16 polygons
+3b0da - w
+3b0dc - p 5
+3b0f0 - w
+3b0f2 - p 5
+3b106 - w
+3b108 - p 5
+3b11c - w
+3b11e - p 5
+3b132 - w
+3b134 - p 5
+3b148 - w
+3b14a - p 5
+3b15e - w
+3b160 - p 5
+3b174 - w
+3b176 - p 5
+3b18a - w
+3b18c - p 5
+3b1a0 - w
+3b1a2 - p 5
+3b1b6 - w
+3b1b8 - p 5
+3b1cc - w
+3b1ce - p 5
+3b1e2 - w
+3b1e4 - p 5
+3b1f8 - w
+3b1fa - p 5
+3b20e - w
+3b210 - p 7
+3b22c - w
+3b22e - p 5
+3b242 Disk_2 sw 10 | circle
+3b256 Disk_3 w | lines
+3b25c - p 2
+//end 3b2a4
+3b2a4 ObjPlane w 7
+3b2b2 - w
+3b2b4 - p
+3b2b8 - w
+3b2ba ObjPlanePts sw 3
+3b332 ObjPlaneSurf w
+3b334 - sw 3
+3b33a - p
+3b33e Plane_1 w | 15 polygons
+3b342 - w
+3b344 - p 5
+3b358 - w
+3b35a - p 5
+3b36e - w
+3b370 - p 8
+3b390 - w
+3b392 - p 5
+3b3a6 - w
+3b3a8 - p 5
+3b3bc - w
+3b3be - p 5
+3b3d2 - w
+3b3d4 - p 4
+3b3e4 - w
+3b3e6 - p 4
+3b3f6 - w
+3b3f8 - p 4
+3b408 - w
+3b40a - p 4
+3b41a - w
+3b41c - p 4
+3b42c - w
+3b42e - p 4
+3b43e - w
+3b440 - p 4
+3b450 - w
+3b452 - p 4
+3b462 - w
+3b464 - p 4
+//end 3b474
+3b482 ObjShip1 w 7
+3b490 - w
+3b492 - p
+3b496 - w
+3b498 ObjShip1Pts sw 3
+3b870 ObjShip1Surf w
+3b872 - sw 3
+3b878 - p
+3b87c - sw 3
+3b882 - p
+3b886 - sw 3
+3b88c - p
+3b890 - sw 3
+3b896 - p
+3b89a - sw 3
+3b8a0 - p
+3b8a4 - sw 3
+3b8aa - p
+3b8ae - sw 3
+3b8b4 - p
+3b8b8 - sw 3
+3b8be - p
+3b8c2 - sw 3
+3b8c8 - p
+3b8cc - sw 3
+3b8d2 - p
+3b8d6 - sw 3
+3b8dc - p
+3b8e0 - sw 3
+3b8e6 - p
+3b8ea Ship1_1 w | 5 polygons
+3b8ee - w
+3b8f0 - p 5
+3b904 - w
+3b906 - p 5
+3b91a - w
+3b91c - p 5
+3b930 - w
+3b932 - p 5
+3b946 - w
+3b948 - p 5
+3b95c Ship1_2 w | 4 polygons
+3b960 - w
+3b962 - p 5
+3b976 - w
+3b978 - p 5
+3b98c - w
+3b98e - p 5
+3b9a2 - w
+3b9a4 - p 5
+3b9b8 Ship1_3 w | 24 polygons
+3b9bc - w
+3b9be - p 4
+3b9ce - w
+3b9d0 - p 4
+3b9e0 - w
+3b9e2 - p 4
+3b9f2 - w
+3b9f4 - p 4
+3ba04 - w
+3ba06 - p 5
+3ba1a - w
+3ba1c - p 5
+3ba30 - w
+3ba32 - p 5
+3ba46 - w
+3ba48 - p 5
+3ba5c - w
+3ba5e - p 5
+3ba72 - w
+3ba74 - p 5
+3ba88 - w
+3ba8a - p 5
+3ba9e - w
+3baa0 - p 5
+3bab4 - w
+3bab6 - p 5
+3baca - w
+3bacc - p 5
+3bae0 - w
+3bae2 - p 5
+3baf6 - w
+3baf8 - p 5
+3bb0c - w
+3bb0e - p 4
+3bb1e - w
+3bb20 - p 4
+3bb30 - w
+3bb32 - p 4
+3bb42 - w
+3bb44 - p 4
+3bb54 - w
+3bb56 - p 5
+3bb6a - w
+3bb6c - p 5
+3bb80 - w
+3bb82 - p 5
+3bb96 - w
+3bb98 - p 5
+3bbac Ship1_4 w | 10 polygons
+3bbb0 - w
+3bbb2 - p 9
+3bbd6 - w
+3bbd8 - p 9
+3bbfc - w
+3bbfe - p 5
+3bc12 - w
+3bc14 - p 5
+3bc28 - w
+3bc2a - p 5
+3bc3e - w
+3bc40 - p 5
+3bc54 - w
+3bc56 - p 5
+3bc6a - w
+3bc6c - p 5
+3bc80 - w
+3bc82 - p 5
+3bc96 - w
+3bc98 - p 5
+3bcac Ship1_5 w | 9 polygons
+3bcb0 - w
+3bcb2 - p 4
+3bcc2 - w
+3bcc4 - p 4
+3bcd4 - w
+3bcd6 - p 4
+3bce6 - w
+3bce8 - p 4
+3bcf8 - w
+3bcfa - p 5
+3bd0e - w
+3bd10 - p 5
+3bd24 - w
+3bd26 - p 5
+3bd3a - w
+3bd3c - p 5
+3bd50 - w
+3bd52 - p 9
+3bd76 Ship1_6 sw 10 | circle
+3bd8a Ship1_7 sw 10 | circle
+3bd9e Ship1_8 sw 10 | circle
+3bdb2 Ship1_9 w | 16 polygons
+3bdb6 - w
+3bdb8 - p 5
+3bdcc - w
+3bdce - p 5
+3bde2 - w
+3bde4 - p 5
+3bdf8 - w
+3bdfa - p 5
+3be0e - w
+3be10 - p 5
+3be24 - w
+3be26 - p 5
+3be3a - w
+3be3c - p 5
+3be50 - w
+3be52 - p 5
+3be66 - w
+3be68 - p 5
+3be7c - w
+3be7e - p 5
+3be92 - w
+3be94 - p 5
+3bea8 - w
+3beaa - p 5
+3bebe - w
+3bec0 - p 5
+3bed4 - w
+3bed6 - p 5
+3beea - w
+3beec - p 5
+3bf00 - w
+3bf02 - p 5
+3bf16 Ship1_10 w | 14 polygons
+3bf1a - w
+3bf1c - p 5
+3bf30 - w
+3bf32 - p 5
+3bf46 - w
+3bf48 - p 5
+3bf5c - w
+3bf5e - p 5
+3bf72 - w
+3bf74 - p 5
+3bf88 - w
+3bf8a - p 5
+3bf9e - w
+3bfa0 - p 5
+3bfb4 - w
+3bfb6 - p 5
+3bfca - w
+3bfcc - p 5
+3bfe0 - w
+3bfe2 - p 5
+3bff6 - w
+3bff8 - p 5
+3c00c - w
+3c00e - p 5
+3c022 - w
+3c024 - p 5
+3c038 - w
+3c03a - p 5
+3c04e Ship1_11 w | 4 polygons
+3c052 - w
+3c054 - p 5
+3c068 - w
+3c06a - p 5
+3c07e - w
+3c080 - p 5
+3c094 - w
+3c096 - p 5
+3c0aa Ship1_12 w | 4 polygons
+3c0ae - w
+3c0b0 - p 5
+3c0c4 - w
+3c0c6 - p 5
+3c0da - w
+3c0dc - p 5
+3c0f0 - w
+3c0f2 - p 5
+//end 3c106
+3c106 ObjShip2 w 7
+3c114 - w
+3c116 - p
+3c11a - w
+3c11c ObjShip2Pts sw 3
+3c3d4 ObjShip2Surf w
+3c3d6 - sw 3
+3c3dc - p
+3c3e0 - sw 3
+3c3e6 - p
+3c3ea - sw 3
+3c3f0 - p
+3c3f4 - sw 3
+3c3fa - p
+3c3fe - sw 3
+3c404 - p
+3c408 - sw 3
+3c40e - p
+3c412 - sw 3
+3c418 - p
+3c41c - sw 3
+3c422 - p
+3c426 - sw 3
+3c42c - p
+3c430 Ship2_1 w | 5 polygons
+3c434 - w
+3c436 - p 5
+3c44a - w
+3c44c - p 5
+3c460 - w
+3c462 - p 5
+3c476 - w
+3c478 - p 5
+3c48c - w
+3c48e - p 5
+3c4a2 Ship2_2 w | 4 polygons
+3c4a6 - w
+3c4a8 - p 5
+3c4bc - w
+3c4be - p 5
+3c4d2 - w
+3c4d4 - p 5
+3c4e8 - w
+3c4ea - p 5
+3c4fe Ship2_3 w | 24 polygons
+3c502 - w
+3c504 - p 4
+3c514 - w
+3c516 - p 4
+3c526 - w
+3c528 - p 4
+3c538 - w
+3c53a - p 4
+3c54a - w
+3c54c - p 5
+3c560 - w
+3c562 - p 5
+3c576 - w
+3c578 - p 5
+3c58c - w
+3c58e - p 5
+3c5a2 - w
+3c5a4 - p 5
+3c5b8 - w
+3c5ba - p 5
+3c5ce - w
+3c5d0 - p 5
+3c5e4 - w
+3c5e6 - p 5
+3c5fa - w
+3c5fc - p 5
+3c610 - w
+3c612 - p 5
+3c626 - w
+3c628 - p 5
+3c63c - w
+3c63e - p 5
+3c652 - w
+3c654 - p 4
+3c664 - w
+3c666 - p 4
+3c676 - w
+3c678 - p 4
+3c688 - w
+3c68a - p 4
+3c69a - w
+3c69c - p 5
+3c6b0 - w
+3c6b2 - p 5
+3c6c6 - w
+3c6c8 - p 5
+3c6dc - w
+3c6de - p 5
+3c6f2 Ship2_4 w | 10 polygons
+3c6f6 - w
+3c6f8 - p 9
+3c71c - w
+3c71e - p 9
+3c742 - w
+3c744 - p 5
+3c758 - w
+3c75a - p 5
+3c76e - w
+3c770 - p 5
+3c784 - w
+3c786 - p 5
+3c79a - w
+3c79c - p 5
+3c7b0 - w
+3c7b2 - p 5
+3c7c6 - w
+3c7c8 - p 5
+3c7dc - w
+3c7de - p 5
+3c7f2 Ship2_5 w | 9 polygons
+3c7f6 - w
+3c7f8 - p 4
+3c808 - w
+3c80a - p 4
+3c81a - w
+3c81c - p 4
+3c82c - w
+3c82e - p 4
+3c83e - w
+3c840 - p 5
+3c854 - w
+3c856 - p 5
+3c86a - w
+3c86c - p 5
+3c880 - w
+3c882 - p 5
+3c896 - w
+3c898 - p 9
+3c8bc Ship2_6 w | 16 polygons
+3c8c0 - w
+3c8c2 - p 5
+3c8d6 - w
+3c8d8 - p 5
+3c8ec - w
+3c8ee - p 5
+3c902 - w
+3c904 - p 5
+3c918 - w
+3c91a - p 5
+3c92e - w
+3c930 - p 5
+3c944 - w
+3c946 - p 5
+3c95a - w
+3c95c - p 5
+3c970 - w
+3c972 - p 5
+3c986 - w
+3c988 - p 5
+3c99c - w
+3c99e - p 5
+3c9b2 - w
+3c9b4 - p 5
+3c9c8 - w
+3c9ca - p 5
+3c9de - w
+3c9e0 - p 5
+3c9f4 - w
+3c9f6 - p 5
+3ca0a - w
+3ca0c - p 5
+3ca20 Ship2_7 w | 14 polygons
+3ca24 - w
+3ca26 - p 5
+3ca3a - w
+3ca3c - p 5
+3ca50 - w
+3ca52 - p 5
+3ca66 - w
+3ca68 - p 5
+3ca7c - w
+3ca7e - p 5
+3ca92 - w
+3ca94 - p 5
+3caa8 - w
+3caaa - p 5
+3cabe - w
+3cac0 - p 5
+3cad4 - w
+3cad6 - p 5
+3caea - w
+3caec - p 5
+3cb00 - w
+3cb02 - p 5
+3cb16 - w
+3cb18 - p 5
+3cb2c - w
+3cb2e - p 5
+3cb42 - w
+3cb44 - p 5
+3cb58 Ship2_8 w | 4 polygons
+3cb5c - w
+3cb5e - p 5
+3cb72 - w
+3cb74 - p 5
+3cb88 - w
+3cb8a - p 5
+3cb9e - w
+3cba0 - p 5
+3cbb4 Ship2_9 w | 4 polygons
+3cbb8 - w
+3cbba - p 5
+3cbce - w
+3cbd0 - p 5
+3cbe4 - w
+3cbe6 - p 5
+3cbfa - w
+3cbfc - p 5
+//end 3cc10
+# One line for the plane. It is not in its surface list, so we never see it
+3b474 Plane_2 w | not used
+3b47a - p 2
+
+
+file 3cc10 src/vectors/buffers.s | buffers
+3cc10 Mul46Neg zero | y*46 from line -79
+3ccae Mul46 zero
+3cede CircleBuf zero | polygons made from the circles
+3efda PointBuf zero | x,y on the screen
+# The lists of lines grow downwards from OldList ($3efda) and NewList ($3e03a).
+3f7da SurfBuf zero | sorted: z.w, pointer.l
+# The file is saved with 3 whole cylinders. What we find here at the end is
+# a piece of the raytraced balls from the last part. It was in the memory at
+# the very same address ($3f95c-$40400).
+3f95c VecLeftover bin data/leftovers/vectors_tail.bin
+
+word 390b0 ClrScr
+word 390b4 ClrScr+$8000
